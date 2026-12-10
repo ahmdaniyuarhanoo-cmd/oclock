@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 import re
 import subprocess
@@ -130,6 +131,7 @@ class SystemPanel:
     TEXT_MAIN = "#cfd6e0"
     TEXT_DIM = "#8c96a6"
     TEXT_BRIGHT = "#e3e8f0"
+    COLLAPSED_TEXT = "#dce4f0"
 
     LABELS = {
         "ar": {
@@ -186,6 +188,7 @@ class SystemPanel:
         on_lang_change: Callable[[str], None] | None = None,
         graphics_controller: WatchGraphicsController | None = None,
         on_toggle_expand: Callable[[bool], None] | None = None,
+        on_close_launcher: Callable[[], None] | None = None,
     ) -> None:
         self.parent = parent
         self.game_data = game_data
@@ -193,6 +196,7 @@ class SystemPanel:
         self.on_lang_change = on_lang_change
         self.graphics_controller = graphics_controller
         self.on_toggle_expand = on_toggle_expand
+        self.on_close_launcher = on_close_launcher
 
         self.lang: str = "ar"
         self.active_tab: str = "info"
@@ -200,7 +204,7 @@ class SystemPanel:
         self._launching_world: bool = False
 
         if self.graphics_controller is not None:
-            self.graphics_controller.trigger_button_press(self.active_tab)
+            self.graphics_controller.trigger_button_press("startup")
 
         self.saves_path = self.project_dir / "saved_worlds.json"
         self.engine_path = self.project_dir / "engine_cpp" / "oclock_engine"
@@ -224,14 +228,13 @@ class SystemPanel:
         self.frame_canvas.place(relx=0.0, rely=0.0, relwidth=1.0, relheight=1.0)
         self.frame_canvas.bind("<Configure>", lambda _e: self._draw_chamfer_border())
 
-        # زر الطي/التوسيع البسيط ("Panel") عند حالة الطي الأولية
         self.collapsed_btn = tk.Button(
             self.container,
             text="Panel",
             bg=self.BG_PANEL,
-            fg=self.TEXT_BRIGHT,
+            fg=self.COLLAPSED_TEXT,
             activebackground="#121724",
-            activeforeground=self.TEXT_BRIGHT,
+            activeforeground=self.COLLAPSED_TEXT,
             relief=tk.FLAT,
             highlightthickness=0,
             bd=0,
@@ -270,6 +273,7 @@ class SystemPanel:
             self.content.place(x=18, y=18, relwidth=1.0, relheight=1.0, width=-36, height=-36)
         else:
             self.content.place_forget()
+            self.collapsed_btn.configure(fg=self.COLLAPSED_TEXT, activeforeground=self.COLLAPSED_TEXT)
             self.collapsed_btn.place(x=8, y=8, relwidth=1.0, relheight=1.0, width=-16, height=-16)
 
     def expand(self) -> None:
@@ -284,7 +288,7 @@ class SystemPanel:
     def collapse(self) -> None:
         if self.is_expanded:
             self.is_expanded = False
-            self._notify_button_press(self.active_tab)
+            self._notify_button_press("startup")
             self._apply_expanded_state()
             if self.on_toggle_expand is not None:
                 self.on_toggle_expand(False)
@@ -773,9 +777,9 @@ class SystemPanel:
 
     def _spawn_engine_process(self, world: dict) -> None:
         self._launching_world = False
-        self._render_body()
 
         if not self.engine_path.exists():
+            self._render_body()
             self._set_status(f"{self._tr('engine_missing')} {self.engine_path}")
             return
 
@@ -787,9 +791,12 @@ class SystemPanel:
             str(world.get("name", "default")),
         ]
         try:
+            os.chmod(self.engine_path, 0o755)
             subprocess.Popen(cmd, cwd=str(self.engine_path.parent))
-            self._set_status(f"{self._tr('engine_launched')} {' '.join(cmd)}")
+            if self.on_close_launcher is not None:
+                self.on_close_launcher()
         except Exception as exc:
+            self._render_body()
             self._set_status(f"Launch error: {exc}")
 
     def _launch_selected_world(self) -> None:

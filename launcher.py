@@ -1,6 +1,7 @@
 import json
 import math
 import random
+import time
 import tkinter as tk
 from pathlib import Path
 
@@ -12,7 +13,7 @@ BASE_H = 270
 
 
 class PocketWatchSectorArt:
-    """يرسم قطاعاً من ساعة جيب فلكية زرقاء وذهبية بحلقة مصقولة لامعة وظهور كامل للساعة الصغيرة."""
+    """يبني صورة الخلفية والميناء والإطار مرة واحدة عند التغير ويحسب هندسة العقارب والبوصلة."""
 
     def __init__(
         self,
@@ -24,7 +25,7 @@ class PocketWatchSectorArt:
         self.w = width
         self.h = height
         self.rng = random.Random(seed)
-        self.graphics = graphics_controller or WatchGraphicsController(initial_tab="info", seed=seed)
+        self.graphics = graphics_controller or WatchGraphicsController(initial_tab="startup", seed=seed)
 
         self.dial_sparkles = [
             (
@@ -33,7 +34,7 @@ class PocketWatchSectorArt:
                 self.rng.choice([1, 1, 2]),
                 self.rng.choice([
                     (255, 226, 138),
-                    (120, 225, 255),
+                    (195, 145, 255),
                     (235, 245, 255),
                 ]),
             )
@@ -49,10 +50,7 @@ class PocketWatchSectorArt:
             for _ in range(75)
         ]
         self.bg_stars = self._build_bg_stars()
-
-        self._cached_base_buf: bytearray | None = None
-        self._cached_key: tuple | None = None
-        self._geom: dict[str, float] = {}
+        self._geom = self._compute_geometry(self.w, self.h)
 
     def _build_bg_stars(self) -> list[tuple[int, int, int]]:
         return [
@@ -64,16 +62,36 @@ class PocketWatchSectorArt:
             for rx, ry, kind in self._bg_star_ratios
         ]
 
-    def set_viewport_size(self, width: int, height: int) -> None:
-        """يضبط أبعاد لوحة الرسم لتتناسب مع نسبة أبعاد النافذة الفعلية."""
+    @classmethod
+    def _compute_geometry(cls, w: int, h: int) -> dict[str, float]:
+        ref_h = min(h, w * 0.5625)
+        watch_r = ref_h * 0.76
+        watch_cx = w * 0.14 - watch_r * 0.05
+        watch_cy = h * 0.34
+        dial_r = watch_r * 0.70
+        sub_ang = cls._hour_to_rad(4.25)
+        sub_cx = watch_cx + math.cos(sub_ang) * (dial_r * 0.56)
+        sub_cy = watch_cy + math.sin(sub_ang) * (dial_r * 0.56)
+        sub_r = dial_r * 0.21
+        return {
+            "watch_cx": watch_cx,
+            "watch_cy": watch_cy,
+            "dial_r": dial_r,
+            "sub_cx": sub_cx,
+            "sub_cy": sub_cy,
+            "sub_r": sub_r,
+        }
+
+    def set_viewport_size(self, width: int, height: int) -> bool:
         w = max(16, int(width))
         h = max(16, int(height))
         if w != self.w or h != self.h:
             self.w = w
             self.h = h
             self.bg_stars = self._build_bg_stars()
-            self._cached_base_buf = None
-            self._cached_key = None
+            self._geom = self._compute_geometry(self.w, self.h)
+            return True
+        return False
 
     @staticmethod
     def _lerp(a: float, b: float, t: float) -> float:
@@ -152,81 +170,13 @@ class PocketWatchSectorArt:
                     for ox in range(-half, half + 1):
                         self._put_px(buf, self.w, self.h, px + ox, py + oy, rgb)
 
-    def _draw_arrow_hand(
-        self,
-        buf: bytearray,
-        cx: float,
-        cy: float,
-        angle_rad: float,
-        length: float,
-        tail_len: float,
-        head_len: float,
-        head_half_w: float,
-        shaft_col: tuple[int, int, int],
-        head_col: tuple[int, int, int],
-        outline_col: tuple[int, int, int],
-    ) -> None:
-        ux = math.cos(angle_rad)
-        uy = math.sin(angle_rad)
-        px = -uy
-        py = ux
-
-        start_x = cx - ux * tail_len
-        start_y = cy - uy * tail_len
-        base_x = cx + ux * max(0.0, length - head_len)
-        base_y = cy + uy * max(0.0, length - head_len)
-        tip_x = cx + ux * length
-        tip_y = cy + uy * length
-
-        self._draw_line_px(buf, start_x, start_y + 0.5, base_x, base_y + 0.5, outline_col, thickness=2)
-        self._draw_line_px(buf, start_x, start_y, base_x, base_y, shaft_col, thickness=1)
-
-        left_x = base_x + px * head_half_w
-        left_y = base_y + py * head_half_w
-        right_x = base_x - px * head_half_w
-        right_y = base_y - py * head_half_w
-
-        min_x = max(0, int(math.floor(min(tip_x, left_x, right_x) - 1)))
-        max_x = min(self.w - 1, int(math.ceil(max(tip_x, left_x, right_x) + 1)))
-        min_y = max(0, int(math.floor(min(tip_y, left_y, right_y) - 1)))
-        max_y = min(self.h - 1, int(math.ceil(max(tip_y, left_y, right_y) + 1)))
-
-        def edge(ax: float, ay: float, bx: float, by: float, qx: float, qy: float) -> float:
-            return (qx - ax) * (by - ay) - (qy - ay) * (bx - ax)
-
-        area = edge(tip_x, tip_y, left_x, left_y, right_x, right_y)
-        lit_side = self._lerp_rgb(head_col, (255, 252, 232), 0.35)
-        shaded_side = self._lerp_rgb(head_col, (142, 102, 34), 0.52)
-
-        if abs(area) > 1e-5:
-            safe_half = max(0.001, head_half_w)
-            for y in range(min_y, max_y + 1):
-                for x in range(min_x, max_x + 1):
-                    qx = x + 0.5
-                    qy = y + 0.5
-                    e0 = edge(tip_x, tip_y, left_x, left_y, qx, qy)
-                    e1 = edge(left_x, left_y, right_x, right_y, qx, qy)
-                    e2 = edge(right_x, right_y, tip_x, tip_y, qx, qy)
-                    if (e0 >= 0.0 and e1 >= 0.0 and e2 >= 0.0) or (e0 <= 0.0 and e1 <= 0.0 and e2 <= 0.0):
-                        lat = ((qx - cx) * px + (qy - cy) * py) / safe_half
-                        lat = max(-1.0, min(1.0, lat))
-                        if lat >= 0.0:
-                            col = self._lerp_rgb(head_col, lit_side, lat * 0.75)
-                        else:
-                            col = self._lerp_rgb(head_col, shaded_side, (-lat) * 0.85)
-                        self._put_px(buf, self.w, self.h, x, y, col)
-
-        self._draw_line_px(buf, tip_x, tip_y, left_x, left_y, lit_side, thickness=1)
-        self._draw_line_px(buf, tip_x, tip_y, right_x, right_y, shaded_side, thickness=1)
-
-    def _draw_compass_subdial(
+    def _draw_compass_subdial_base(
         self,
         buf: bytearray,
         sub_cx: float,
         sub_cy: float,
         sub_r: float,
         dial_pal: dict[str, tuple[int, int, int]],
-        arrow_ang: float,
         glow: float,
     ) -> None:
         gold_hi = self._boost_glow((255, 232, 150), glow, (255, 255, 245), 0.65)
@@ -299,20 +249,6 @@ class PocketWatchSectorArt:
         for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             self._put_px(buf, self.w, self.h, star_x + ox, star_y + oy, ring_col, blend_add=True)
 
-        self._draw_arrow_hand(
-            buf=buf,
-            cx=sub_cx,
-            cy=sub_cy,
-            angle_rad=arrow_ang,
-            length=sub_r * 0.78,
-            tail_len=sub_r * 0.22,
-            head_len=max(4.5, sub_r * 0.34),
-            head_half_w=max(2.6, sub_r * 0.19),
-            shaft_col=self._boost_glow((255, 236, 165), glow, (255, 255, 250), 0.75),
-            head_col=self._boost_glow((242, 206, 108), glow, (255, 252, 225), 0.75),
-            outline_col=(10, 32, 82),
-        )
-
     def _draw_blue_star_in_crescent(
         self,
         buf: bytearray,
@@ -322,6 +258,7 @@ class PocketWatchSectorArt:
         outward_ang: float,
         glow: float,
     ) -> None:
+        """يرسم النجمة الثمانية داخل الهلال باللون الأحمر الياقوتي المتوهج."""
         inner_r = outer_r * 0.38
         points = 8
         verts: list[tuple[float, float]] = []
@@ -350,6 +287,9 @@ class PocketWatchSectorArt:
                 j = i
             return inside
 
+        ruby_center = (255, 195, 200)
+        ruby_edge = (225, 38, 58)
+
         for y in range(min_y, max_y + 1):
             for x in range(min_x, max_x + 1):
                 if not point_in_poly(x + 0.5, y + 0.5):
@@ -361,17 +301,14 @@ class PocketWatchSectorArt:
                 facet = 0.5 + 0.5 * math.cos((ang - outward_ang) * 4.0)
                 t = max(0.0, min(1.0, dist / max(1.0, outer_r)))
 
-                if dist < outer_r * 0.25:
-                    col = self._lerp_rgb((235, 250, 255), (120, 215, 255), dist / max(1.0, outer_r * 0.25))
-                else:
-                    col = self._lerp_rgb((55, 165, 245), (16, 58, 128), t * (1.0 - 0.5 * facet))
-                    if facet > 0.78:
-                        col = self._lerp_rgb(col, (215, 245, 255), 0.55)
+                col = self._lerp_rgb(ruby_center, ruby_edge, min(1.0, t * (0.85 + 0.35 * (1.0 - facet))))
+                if facet > 0.82 and t > 0.25:
+                    col = self._lerp_rgb(col, (255, 130, 145), 0.35)
 
-                col = self._boost_glow(col, glow, (240, 252, 255), 0.85)
+                col = self._boost_glow(col, glow, (255, 225, 230), 0.85)
                 self._put_px(buf, self.w, self.h, x, y, col)
 
-        tip_glow = self._boost_glow((235, 250, 255), glow, (255, 255, 255), 1.0)
+        tip_glow = self._boost_glow(ruby_edge, glow, (255, 195, 200), 0.9)
         for i in range(0, points * 2, 2):
             vx, vy = verts[i]
             self._put_px(buf, self.w, self.h, int(round(vx)), int(round(vy)), tip_glow, blend_add=True)
@@ -412,7 +349,7 @@ class PocketWatchSectorArt:
                 ang = math.atan2(py - cy, px - cx)
                 rim_glow = 0.5 + 0.5 * math.cos(ang - outward_ang)
 
-                base_col = self._lerp_rgb((245, 200, 92), (165, 232, 255), rim_glow * 0.55)
+                base_col = self._lerp_rgb((245, 200, 92), (255, 225, 165), rim_glow * 0.55)
                 if d_out > r_outer - 1.15:
                     col = (255, 245, 205)
                 else:
@@ -437,13 +374,7 @@ class PocketWatchSectorArt:
         deg = -90.0 + hour_val * 30.0
         return math.radians(deg)
 
-    def _build_static_layer(
-        self,
-        dial_pal: dict[str, tuple[int, int, int]],
-        flash_bucket: float,
-        glow_bucket: float,
-    ) -> bytearray:
-        """يبني الطبقة الثابتة مع مراعاة توهج ما قبل دخول العالم."""
+    def render_background_ppm(self, dial_pal: dict[str, tuple[int, int, int]], glow: float) -> bytes:
         w, h = self.w, self.h
         buf = bytearray(w * h * 3)
 
@@ -457,42 +388,25 @@ class PocketWatchSectorArt:
                 buf[i + 1] = row_col[1]
                 buf[i + 2] = row_col[2]
 
-        # نجوم الخلفية تتوهج تدريجياً مع launch_glow
-        bg_star_col = self._boost_glow((150, 180, 220), glow_bucket, (255, 255, 255), 0.95)
-        bg_star_dim = self._boost_glow((85, 110, 145), glow_bucket, (220, 238, 255), 0.85)
+        bg_star_col = self._boost_glow((150, 180, 220), glow, (255, 255, 255), 0.95)
+        bg_star_dim = self._boost_glow((85, 110, 145), glow, (220, 238, 255), 0.85)
         for sx, sy, s_kind in self.bg_stars:
             self._put_px(buf, w, h, sx, sy, bg_star_col, blend_add=True)
             if s_kind == 2:
                 self._put_px(buf, w, h, sx + 1, sy, bg_star_dim, blend_add=True)
 
-        ref_h = min(h, w * 0.5625)
-        watch_r = ref_h * 0.76
-        watch_cx = w * 0.14 - watch_r * 0.05
-        watch_cy = h * 0.34
-
-        dial_r = watch_r * 0.70
+        watch_cx = self._geom["watch_cx"]
+        watch_cy = self._geom["watch_cy"]
+        dial_r = self._geom["dial_r"]
+        watch_r = dial_r / 0.70
         bezel_inner_r = dial_r
         bezel_outer_r = watch_r * 0.96
         case_outer_r = watch_r
 
-        sub_ang = self._hour_to_rad(4.25)
-        sub_cx = watch_cx + math.cos(sub_ang) * (dial_r * 0.56)
-        sub_cy = watch_cy + math.sin(sub_ang) * (dial_r * 0.56)
-        sub_r = dial_r * 0.21
-
-        self._geom = {
-            "watch_cx": watch_cx,
-            "watch_cy": watch_cy,
-            "dial_r": dial_r,
-            "sub_cx": sub_cx,
-            "sub_cy": sub_cy,
-            "sub_r": sub_r,
-        }
-
-        gold_hi = self._boost_glow((255, 246, 200), glow_bucket, (255, 255, 250), 0.7)
-        gold_bright = self._boost_glow((245, 200, 92), glow_bucket, (255, 248, 210), 0.65)
-        gold_mid = self._boost_glow((212, 158, 56), glow_bucket, (255, 236, 175), 0.6)
-        bronze_dk = self._boost_glow((84, 54, 18), glow_bucket, (180, 145, 85), 0.5)
+        gold_hi = self._boost_glow((255, 246, 200), glow, (255, 255, 250), 0.7)
+        gold_bright = self._boost_glow((245, 200, 92), glow, (255, 248, 210), 0.65)
+        gold_mid = self._boost_glow((212, 158, 56), glow, (255, 236, 175), 0.6)
+        bronze_dk = self._boost_glow((84, 54, 18), glow, (180, 145, 85), 0.5)
 
         for y in range(h):
             dy = y - watch_cy
@@ -506,7 +420,7 @@ class PocketWatchSectorArt:
                 ang = math.atan2(dy, dx)
 
                 if r > case_outer_r:
-                    gf = max(0.0, 1.0 - (r - case_outer_r) / 6.0) * (0.32 + 0.45 * glow_bucket)
+                    gf = max(0.0, 1.0 - (r - case_outer_r) / 6.0) * (0.32 + 0.45 * glow)
                     self._put_px(
                         buf,
                         w,
@@ -537,12 +451,12 @@ class PocketWatchSectorArt:
 
                     if 0.14 < bezel_norm_r < 0.86 and ornament_mask > 0.22:
                         raw_ornament = self._lerp_rgb(
-                            (22, 92, 196),
-                            (125, 224, 255),
+                            (20, 118, 122),
+                            (95, 222, 218),
                             min(1.0, (ornament_mask - 0.22) / 0.65),
                         )
                         styled_ornament = self.graphics.style_ornament_color(raw_ornament)
-                        styled_ornament = self._boost_glow(styled_ornament, glow_bucket, (240, 252, 255), 0.9)
+                        styled_ornament = self._boost_glow(styled_ornament, glow, (210, 252, 250), 0.9)
                         base_metal = self._lerp_rgb(base_metal, styled_ornament, 0.78)
 
                     if abs(r - bezel_outer_r) < 1.15 or abs(r - bezel_inner_r) < 1.15:
@@ -558,7 +472,7 @@ class PocketWatchSectorArt:
                 dial_center = dial_pal["center"]
                 dial_mid = dial_pal["mid"]
                 dial_deep = dial_pal["deep"]
-                ring_accent = self._boost_glow(dial_pal["ring"], glow_bucket, (255, 255, 255), 0.75)
+                ring_accent = self._boost_glow(dial_pal["ring"], glow, (255, 255, 255), 0.75)
 
                 if radial_t < 0.55:
                     col = self._lerp_rgb(dial_mid, dial_deep, radial_t / 0.55)
@@ -571,17 +485,16 @@ class PocketWatchSectorArt:
 
                 self._put_px(buf, w, h, x, y, col)
 
-        # نجوم داخل الميناء تتوهج بسطوع متزايد مع launch_glow
         for ux, uy, sz, s_col in self.dial_sparkles:
             sx = int(round(watch_cx + ux * dial_r * 0.90))
             sy = int(round(watch_cy + uy * dial_r * 0.90))
             r_pt = math.hypot(sx - watch_cx, sy - watch_cy)
             if r_pt < dial_r - 2.0:
                 tinted_s = self._lerp_rgb(s_col, dial_pal["sparkle_a"], 0.65)
-                tinted_s = self._boost_glow(tinted_s, glow_bucket, (255, 255, 255), 0.95)
+                tinted_s = self._boost_glow(tinted_s, glow, (255, 255, 255), 0.95)
                 self._put_px(buf, w, h, sx, sy, tinted_s, blend_add=True)
-                if sz >= 2 or glow_bucket > 0.35:
-                    dim_scale = 0.5 + 0.5 * glow_bucket
+                if sz >= 2 or glow > 0.35:
+                    dim_scale = 0.5 + 0.5 * glow
                     dim = (
                         min(255, int(tinted_s[0] * dim_scale)),
                         min(255, int(tinted_s[1] * dim_scale)),
@@ -590,25 +503,7 @@ class PocketWatchSectorArt:
                     for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                         self._put_px(buf, self.w, self.h, sx + ox, sy + oy, dim, blend_add=True)
 
-        if flash_bucket > 0.02:
-            dust_col = self.graphics.BLUISH_STARDUST
-            for px_u, py_u, amp, _phase in self.graphics.stardust_particles:
-                strength = flash_bucket * amp * 0.78
-                if strength <= 0.05:
-                    continue
-                dx_p = px_u * dial_r * 0.88
-                dy_p = py_u * dial_r * 0.88
-                if math.hypot(dx_p, dy_p) < dial_r - 2.0:
-                    sx = int(round(watch_cx + dx_p))
-                    sy = int(round(watch_cy + dy_p))
-                    glow = (
-                        int(round(dust_col[0] * strength)),
-                        int(round(dust_col[1] * strength)),
-                        int(round(dust_col[2] * strength)),
-                    )
-                    self._put_px(buf, w, h, sx, sy, glow, blend_add=True)
-
-        mark_tip_col = self._boost_glow((255, 242, 185), glow_bucket, (255, 255, 255), 0.9)
+        mark_tip_col = self._boost_glow((255, 242, 185), glow, (255, 255, 255), 0.9)
         for h_mark in range(2, 8):
             mark_ang = self._hour_to_rad(float(h_mark))
             mx = watch_cx + math.cos(mark_ang) * (dial_r * 0.87)
@@ -633,82 +528,19 @@ class PocketWatchSectorArt:
                 cy=ccy,
                 r_outer=crescent_r,
                 outward_ang=out_ang,
-                glow=glow_bucket,
+                glow=glow,
             )
 
-        return buf
-
-    def render_frame(self, time_sec: float) -> bytes:
-        self.graphics.update(time_sec)
-        dial_pal = self.graphics.get_dial_palette()
-        flash_bucket = round(self.graphics.flash_strength, 2)
-        glow_bucket = round(self.graphics.launch_glow, 2)
-
-        cache_key = (
-            self.w,
-            self.h,
-            dial_pal["center"],
-            dial_pal["mid"],
-            dial_pal["deep"],
-            dial_pal["ring"],
-            dial_pal["sparkle_a"],
-            self.graphics.current_theme.ornament_tint,
-            flash_bucket,
-            glow_bucket,
+        self._draw_compass_subdial_base(
+            buf=buf,
+            sub_cx=self._geom["sub_cx"],
+            sub_cy=self._geom["sub_cy"],
+            sub_r=self._geom["sub_r"],
+            dial_pal=dial_pal,
+            glow=glow,
         )
 
-        if self._cached_base_buf is None or self._cached_key != cache_key:
-            self._cached_base_buf = self._build_static_layer(dial_pal, flash_bucket, glow_bucket)
-            self._cached_key = cache_key
-
-        buf = bytearray(self._cached_base_buf)
-
-        watch_cx = self._geom["watch_cx"]
-        watch_cy = self._geom["watch_cy"]
-        dial_r = self._geom["dial_r"]
-        sub_cx = self._geom["sub_cx"]
-        sub_cy = self._geom["sub_cy"]
-        sub_r = self._geom["sub_r"]
-
-        self._draw_compass_subdial(
-            buf,
-            sub_cx,
-            sub_cy,
-            sub_r,
-            dial_pal,
-            self.graphics.pointer_rad,
-            self.graphics.launch_glow,
-        )
-
-        init_hour_rad = math.radians(-115.0)
-        hour_speed = 0.08
-        hour_delta = time_sec * hour_speed
-        base_rad = init_hour_rad + hour_delta
-        minute_rad = base_rad + hour_delta * 12.0
-
-        min_hand_col = self._boost_glow((255, 246, 200), self.graphics.launch_glow, (255, 255, 255), 0.9)
-        hour_hand_col = self._boost_glow((255, 240, 175), self.graphics.launch_glow, (255, 255, 245), 0.85)
-
-        self._draw_line_px(
-            buf,
-            watch_cx,
-            watch_cy,
-            watch_cx + math.cos(minute_rad) * (dial_r * 0.90),
-            watch_cy + math.sin(minute_rad) * (dial_r * 0.90),
-            min_hand_col,
-            thickness=2,
-        )
-        self._draw_line_px(
-            buf,
-            watch_cx,
-            watch_cy,
-            watch_cx + math.cos(base_rad) * (dial_r * 0.70),
-            watch_cy + math.sin(base_rad) * (dial_r * 0.70),
-            hour_hand_col,
-            thickness=3,
-        )
-
-        header = f"P6\n{self.w} {self.h}\n255\n".encode("ascii")
+        header = f"P6\n{w} {h}\n255\n".encode("ascii")
         return header + bytes(buf)
 
 
@@ -733,8 +565,12 @@ def load_game_data(data_path: Path) -> dict:
     }
 
 
+def _rgb_to_hex(rgb: tuple[int, int, int]) -> str:
+    return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
+
+
 class WatchSectorWindow:
-    """نافذة عرض الساعة الفلكية على اليسار ولوحة المعلومات الهادئة على اليمين."""
+    """نافذة عرض الساعة الفلكية مع رسم متجهي فائق السرعة للعقارب والبوصلة ولوحة معلومات قابلة للطي."""
 
     def __init__(self, root: tk.Tk, project_dir: Path) -> None:
         self.root = root
@@ -749,14 +585,17 @@ class WatchSectorWindow:
         self.canvas = tk.Canvas(self.root, bg="#060a12", highlightthickness=0, bd=0)
         self.canvas.pack(fill=tk.BOTH, expand=True)
 
-        self.graphics_controller = WatchGraphicsController(initial_tab="info")
+        self.graphics_controller = WatchGraphicsController(initial_tab="startup")
         self.art = PocketWatchSectorArt(
             width=BASE_W,
             height=BASE_H,
             graphics_controller=self.graphics_controller,
         )
-        self._photo: tk.PhotoImage | None = None
+
+        self._bg_photo: tk.PhotoImage | None = None
+        self._bg_cache_key: tuple | None = None
         self._start_time: float | None = None
+        self._closed: bool = False
 
         self.system_panel = SystemPanel(
             parent=self.root,
@@ -764,11 +603,25 @@ class WatchSectorWindow:
             project_dir=self.project_dir,
             graphics_controller=self.graphics_controller,
             on_toggle_expand=lambda _expanded: self._position_panel(),
+            on_close_launcher=self.close_launcher,
         )
-        self.canvas.bind("<Configure>", lambda _e: self._position_panel())
+        self.canvas.bind("<Configure>", lambda _e: self._on_resize())
         self._position_panel()
 
         self._animate()
+
+    def close_launcher(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+    def _on_resize(self) -> None:
+        self._position_panel()
+        self._sync_background_image(force=False)
 
     def _position_panel(self) -> None:
         cw = max(1, self.canvas.winfo_width())
@@ -779,8 +632,8 @@ class WatchSectorWindow:
         if not self.system_panel.is_expanded:
             pill_w = max(112, min(156, int(cw * 0.11)))
             pill_h = max(44, min(58, int(ch * 0.075)))
-            panel_x = cw - pill_w - margin_x
-            panel_y = margin_y
+            panel_x = min(cw - pill_w - margin_x, int(cw * 0.68))
+            panel_y = max(margin_y, (ch - pill_h) // 2)
             self.system_panel.place(x=panel_x, y=panel_y, width=pill_w, height=pill_h)
         else:
             panel_x = int(cw * 0.44)
@@ -789,29 +642,223 @@ class WatchSectorWindow:
             panel_h = max(240, ch - margin_y * 2)
             self.system_panel.place(x=panel_x, y=panel_y, width=panel_w, height=panel_h)
 
+    def _sync_background_image(self, force: bool = False) -> None:
+        cw = max(1, self.canvas.winfo_width())
+        ch = max(1, self.canvas.winfo_height())
+
+        render_w = max(1, (cw + 1) // 2)
+        render_h = max(1, (ch + 1) // 2)
+        resized = self.art.set_viewport_size(render_w, render_h)
+
+        dial_pal = self.graphics_controller.get_dial_palette()
+        glow_bucket = round(self.graphics_controller.launch_glow, 2)
+
+        key = (
+            render_w,
+            render_h,
+            dial_pal["center"],
+            dial_pal["mid"],
+            dial_pal["deep"],
+            dial_pal["ring"],
+            dial_pal["sparkle_a"],
+            self.graphics_controller.current_theme.ornament_tint,
+            glow_bucket,
+        )
+
+        if force or resized or self._bg_photo is None or self._bg_cache_key != key:
+            ppm_bytes = self.art.render_background_ppm(dial_pal, glow_bucket)
+            self._bg_photo = tk.PhotoImage(data=ppm_bytes, format="PPM").zoom(2, 2)
+            self._bg_cache_key = key
+
+        if not self.canvas.find_withtag("bg_layer"):
+            self.canvas.create_image(0, 0, image=self._bg_photo, anchor="nw", tags="bg_layer")
+        else:
+            self.canvas.itemconfigure("bg_layer", image=self._bg_photo)
+
+    @staticmethod
+    def _hand_polygon_points(
+        cx: float,
+        cy: float,
+        angle_rad: float,
+        length: float,
+        tail_len: float,
+        half_thickness: float,
+    ) -> list[float]:
+        ux = math.cos(angle_rad)
+        uy = math.sin(angle_rad)
+        px = -uy * half_thickness
+        py = ux * half_thickness
+
+        sx = cx - ux * tail_len
+        sy = cy - uy * tail_len
+        ex = cx + ux * length
+        ey = cy + uy * length
+
+        return [
+            sx + px, sy + py,
+            ex + px * 0.45, ey + py * 0.45,
+            ex + ux * (half_thickness * 1.1), ey + uy * (half_thickness * 1.1),
+            ex - px * 0.45, ey - py * 0.45,
+            sx - px, sy - py,
+        ]
+
+    @staticmethod
+    def _compass_arrow_points(
+        cx: float,
+        cy: float,
+        angle_rad: float,
+        length: float,
+        tail_len: float,
+        head_len: float,
+        head_half_w: float,
+        shaft_half_w: float,
+    ) -> list[float]:
+        """يبني مضلع سهم بأسلوب سهام ماين كرافت البكسلية: عمود نحيف، رأس مثلثي حاد، وريش ذيل متشعبة."""
+        ux = math.cos(angle_rad)
+        uy = math.sin(angle_rad)
+        nx = -uy
+        ny = ux
+
+        # تقريب حواف البكسل لإعطاء طابع حاد ومقصوص بوضوح
+        def pt(along: float, perp: float) -> tuple[float, float]:
+            px = round((cx + ux * along + nx * perp) * 0.5) * 2.0
+            py = round((cy + uy * along + ny * perp) * 0.5) * 2.0
+            return px, py
+
+        slim_shaft = max(1.0, shaft_half_w * 0.65)
+        sharp_head_w = max(3.6, head_half_w * 0.72)
+        sharp_head_len = max(7.0, head_len * 1.05)
+
+        fletch_back = -tail_len * 1.25
+        fletch_notch = -tail_len * 0.72
+        fletch_front = -tail_len * 0.15
+        fletch_w = max(3.0, sharp_head_w * 0.78)
+
+        head_base = max(0.0, length - sharp_head_len)
+        head_shoulder = head_base - max(1.0, slim_shaft * 0.6)
+
+        poly = [
+            pt(fletch_notch, 0.0),              # شق الريش الداخلي في مؤخرة الذيل
+            pt(fletch_back, fletch_w),          # طرف الريشة العلوية الخلفي
+            pt(fletch_front, fletch_w),         # حافة الريشة العلوية الأمامية
+            pt(fletch_front, slim_shaft),       # التقاء الريشة بالعمود النحيف
+            pt(head_shoulder, slim_shaft),      # نهاية العمود قبل الرأس
+            pt(head_shoulder, sharp_head_w),    # زاوية الرأس الخلفية العلوية
+            pt(length, 0.0),                    # سن السهم المدبب الحاد
+            pt(head_shoulder, -sharp_head_w),   # زاوية الرأس الخلفية السفلية
+            pt(head_shoulder, -slim_shaft),     # عودة للعمود النحيف
+            pt(fletch_front, -slim_shaft),      # التقاء العمود بالريشة السفلية
+            pt(fletch_front, -fletch_w),        # حافة الريشة السفلية الأمامية
+            pt(fletch_back, -fletch_w),         # طرف الريشة السفلية الخلفي
+        ]
+
+        flat_pts: list[float] = []
+        for x, y in poly:
+            flat_pts.extend((x, y))
+        return flat_pts
+
+    def _draw_vector_hands(self, elapsed: float) -> None:
+        self.canvas.delete("vec_hands")
+
+        geom = self.art._geom
+        watch_cx = geom["watch_cx"] * 2.0
+        watch_cy = geom["watch_cy"] * 2.0
+        dial_r = geom["dial_r"] * 2.0
+        sub_cx = geom["sub_cx"] * 2.0
+        sub_cy = geom["sub_cy"] * 2.0
+        sub_r = geom["sub_r"] * 2.0
+
+        glow = self.graphics_controller.launch_glow
+
+        # سهم الساعة الصغيرة بأسلوب سهم ماين كرافت البكسلي الحاد
+        arrow_pts = self._compass_arrow_points(
+            cx=sub_cx,
+            cy=sub_cy,
+            angle_rad=self.graphics_controller.pointer_rad,
+            length=sub_r * 0.82,
+            tail_len=sub_r * 0.32,
+            head_len=max(8.0, sub_r * 0.34),
+            head_half_w=max(4.5, sub_r * 0.17),
+            shaft_half_w=max(1.2, sub_r * 0.045),
+        )
+        arrow_fill = _rgb_to_hex(self.art._boost_glow((245, 212, 118), glow, (255, 253, 232), 0.75))
+        arrow_out = _rgb_to_hex(self.art._boost_glow((255, 248, 210), glow, (255, 255, 255), 0.85))
+        self.canvas.create_polygon(
+            arrow_pts,
+            fill=arrow_fill,
+            outline=arrow_out,
+            width=1,
+            tags="vec_hands",
+        )
+
+        # عقارب الساعة الكبيرة بنسبة 1:12 وحركة ناعمة
+        init_hour_rad = math.radians(-115.0)
+        hour_speed = 0.08
+        hour_delta = elapsed * hour_speed
+        base_rad = init_hour_rad + hour_delta
+        minute_rad = base_rad + hour_delta * 12.0
+
+        min_pts = self._hand_polygon_points(
+            cx=watch_cx,
+            cy=watch_cy,
+            angle_rad=minute_rad,
+            length=dial_r * 0.90,
+            tail_len=dial_r * 0.12,
+            half_thickness=1.8,
+        )
+        min_fill = _rgb_to_hex(self.art._boost_glow((255, 246, 200), glow, (255, 255, 255), 0.9))
+        self.canvas.create_polygon(
+            min_pts,
+            fill=min_fill,
+            outline=min_fill,
+            width=1,
+            tags="vec_hands",
+        )
+
+        hour_pts = self._hand_polygon_points(
+            cx=watch_cx,
+            cy=watch_cy,
+            angle_rad=base_rad,
+            length=dial_r * 0.70,
+            tail_len=dial_r * 0.14,
+            half_thickness=2.8,
+        )
+        hour_fill = _rgb_to_hex(self.art._boost_glow((255, 240, 175), glow, (255, 255, 245), 0.85))
+        self.canvas.create_polygon(
+            hour_pts,
+            fill=hour_fill,
+            outline=hour_fill,
+            width=1,
+            tags="vec_hands",
+        )
+
+        pivot_r = max(4.0, dial_r * 0.022)
+        self.canvas.create_oval(
+            watch_cx - pivot_r,
+            watch_cy - pivot_r,
+            watch_cx + pivot_r,
+            watch_cy + pivot_r,
+            fill=min_fill,
+            outline="#6b4b18",
+            width=1,
+            tags="vec_hands",
+        )
+
     def _animate(self) -> None:
-        import time
+        if self._closed:
+            return
 
         now = time.monotonic()
         if self._start_time is None:
             self._start_time = now
         elapsed = now - self._start_time
 
-        cw = max(1, self.canvas.winfo_width())
-        ch = max(1, self.canvas.winfo_height())
+        self.graphics_controller.update(elapsed)
+        self._sync_background_image(force=False)
+        self._draw_vector_hands(elapsed)
 
-        render_w = max(1, (cw + 1) // 2)
-        render_h = max(1, (ch + 1) // 2)
-        self.art.set_viewport_size(render_w, render_h)
-
-        ppm_bytes = self.art.render_frame(elapsed)
-        img = tk.PhotoImage(data=ppm_bytes, format="PPM").zoom(2, 2)
-
-        self._photo = img
-        self.canvas.delete("all")
-        self.canvas.create_image(0, 0, image=self._photo, anchor="nw")
-
-        self.root.after(16, self._animate)
+        if not self._closed:
+            self.root.after(16, self._animate)
 
 
 def main() -> None:

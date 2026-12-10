@@ -1,0 +1,110 @@
+{
+  "game_info": {
+    "name": "oclock",
+    "version": "0.1.0-alpha",
+    "release_date": "2026-12-09",
+    "engine": "C++17 / OpenGL 3.3 & GLES 3.0",
+    "website_url": "https://oclock-game.local",
+    "tagline": {
+      "ar": "أفق أنمي ناعم وبناء عوالم البكسل والـ Micro-voxels",
+      "en": "Soft Anime Horizon & Micro-voxel World Builder"
+    },
+    "description": {
+      "ar": "عالم إبداعي لا نهائي مبني من المكعبات عالية التباين والـ Micro-voxels الدقيقة، مع إضاءة شمس ديناميكية وأفق متدرج يعمل بسلاسة على الحواسيب وهواتف أندرويد.",
+      "en": "An infinite creative voxel world featuring crisp pixel textures, micro-voxel sculpting, and dynamic sky lighting optimized for Desktop and Android."
+    }
+  },
+  "downloads": [
+    {
+      "id": "linux",
+      "platform": { "ar": "حاسوب لينكس (Linux x64)", "en": "Linux Desktop (x64)" },
+      "file_name": "oclock_engine_linux_v0.1.0.tar.gz",
+      "size": "4.2 MB",
+      "status": "ready"
+    },
+    {
+      "id": "windows",
+      "platform": { "ar": "حاسوب ويندوز (Windows 10/11)", "en": "Windows Desktop (x64)" },
+      "file_name": "oclock_engine_win_v0.1.0.zip",
+      "size": "4.8 MB",
+      "status": "soon"
+    },
+    {
+      "id": "android",
+      "platform": { "ar": "هاتف أندرويد (Android APK)", "en": "Android Mobile (APK)" },
+      "file_name": "oclock_v0.1.0_alpha.apk",
+      "size": "6.5 MB",
+      "status": "soon"
+    }
+  ],
+  "updates": [
+    {
+      "version": "v0.1.0-alpha",
+      "date": "2026-12-09",
+      "title": {
+        "ar": "إطلاق محرك C++، حذف الأوجه المخفية، والحقيبة العصرية",
+        "en": "C++ Engine Launch, Face Culling & Modern Inventory"
+      },
+      "changes": {
+        "ar": [
+          "بناء محرك الرسم بلغة C++ و OpenGL مع سماء متدرجة وشمس متحركة وضباب أفق ناعم.",
+          "تطبيق خوارزمية حذف الأوجه المخفية (Face Culling) لرفع معدل الإطارات (FPS) ودعم الهواتف.",
+          "إضافة حقيبة أدوات عصرية (Inventory) وشريط سريع من 9 خانات مع دعم السحب والإفلات.",
+          "تطوير التصويب الدقيق (DDA Raycast) مع إطار تحديد ذهبي ثلاثي الأبعاد وطبقات صخر وطبقة أساس بيضاء مموجة غير قابلة للكسر.",
+          "إضافة قائمة توقف وتأكيد خروج، وأزرار تحكم باللمس مخصصة لهواتف أندرويد."
+        ],
+        "en": [
+          "Built core rendering engine in C++ and OpenGL with dynamic sun, sky gradient, and exponential horizon fog.",
+          "Implemented Face Culling to boost FPS and prepare for Android OpenGL ES.",
+          "Added modern glassmorphic Inventory and 9-slot Hotbar with drag-and-drop support.",
+          "Upgraded DDA Raycasting with 3D block highlight and unbreakable pearlescent Bedrock layer.",
+          "Added Pause/Exit confirmation menu and conditional Android touch HUD buttons."
+        ]
+      }
+    }
+  ],
+  "help": {
+    "controls": [
+      {
+        "key": "W A S D",
+        "action": { "ar": "التحرك في جميع الاتجاهات", "en": "Move around the world" }
+      },
+      {
+        "key": "Space",
+        "action": { "ar": "القفز فوق المكعبات", "en": "Jump onto blocks" }
+      },
+      {
+        "key": "Mouse Left / Right",
+        "action": { "ar": "كسر البلوكة / وضع البلوكة المختارة", "en": "Break block / Place selected block" }
+      },
+      {
+        "key": "1 - 9 / Scroll",
+        "action": { "ar": "التبديل بين خانات الشريط السريع", "en": "Switch Hotbar slots" }
+      },
+      {
+        "key": "E",
+        "action": { "ar": "فتح وإغلاق حقيبة الأدوات", "en": "Open / Close Inventory" }
+      },
+      {
+        "key": "F1",
+        "action": { "ar": "التبديل بين منظور الشخص الأول والثالث", "en": "Toggle First-Person / Third-Person view" }
+      },
+      {
+        "key": "ESC",
+        "action": { "ar": "إغلاق الحقيبة أو فتح نافذة تأكيد الخروج", "en": "Close Inventory or open Pause/Exit menu" }
+      }
+    ],
+    "tips": {
+      "ar": [
+        "الطبقة السفلية البيضاء المموجة (Bedrock) هي أساس العالم ولا يمكن كسرها.",
+        "يمكنك سحب البلوكات وترتيبها داخل الحقيبة عند الضغط على مفتاح E.",
+        "في منظور الشخص الثالث، يظهر إطار ذهبي يحدد بدقة المكعب الذي تنظر إليه الشخصية."
+      ],
+      "en": [
+        "The pearlescent white Bedrock layer at the bottom is unbreakable.",
+        "Press E to open the Inventory and drag-and-drop blocks between slots.",
+        "In Third-Person view, a golden 3D wireframe highlights the exact target block."
+      ]
+    }
+  }
+}

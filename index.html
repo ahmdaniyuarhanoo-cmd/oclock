@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>oclock's block — لعبة مكعبات للابداع</title>
+  <link rel="icon" type="image/png" href="logo.png" />
+  <style>
+    :root {
+      --bg-deep: #0b1628;
+      --bg-mid: #102442;
+      --accent-cyan: #48c6ff;
+      --accent-blue: #1b6ce5;
+      --text-main: #eef5ff;
+      --text-muted: #9eb6d8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      background: radial-gradient(circle at center, var(--bg-mid) 0%, var(--bg-deep) 75%);
+      color: var(--text-main);
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* الساعة الكبيرة في الخلفية بنفس تناغم ألوان الشاشة */
+    .bg-clock-wrap {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .bg-clock {
+      width: min(88vw, 88vh);
+      height: min(88vw, 88vh);
+      opacity: 0.24;
+      filter: drop-shadow(0 0 30px rgba(72, 198, 255, 0.15));
+    }
+
+    /* البطاقة المركزية للتحميل */
+    .hero-card {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 2.5rem 2.2rem;
+      max-width: 440px;
+      width: 90%;
+      background: rgba(11, 22, 40, 0.72);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(110, 185, 255, 0.25);
+      border-radius: 24px;
+      box-shadow: 0 24px 60px rgba(3, 8, 18, 0.65);
+    }
+
+    .game-logo {
+      width: 132px;
+      height: 132px;
+      object-fit: cover;
+      border-radius: 24px;
+      border: 2px solid rgba(95, 200, 255, 0.45);
+      box-shadow: 0 12px 32px rgba(27, 108, 229, 0.35);
+      margin-bottom: 1.4rem;
+    }
+
+    .game-title {
+      font-size: 2.1rem;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      color: #ffffff;
+      margin-bottom: 0.5rem;
+      direction: ltr;
+    }
+
+    .game-desc {
+      font-size: 1.15rem;
+      color: var(--text-muted);
+      margin-bottom: 2rem;
+      line-height: 1.6;
+    }
+
+    .download-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.65rem;
+      width: 100%;
+      padding: 1rem 2rem;
+      font-size: 1.2rem;
+      font-weight: 700;
+      color: #ffffff;
+      text-decoration: none;
+      background: linear-gradient(135deg, #2484ff 0%, #1555c4 100%);
+      border: 1px solid rgba(145, 215, 255, 0.5);
+      border-radius: 16px;
+      box-shadow: 0 10px 28px rgba(27, 108, 229, 0.45);
+      transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
+      cursor: pointer;
+    }
+
+    .download-btn:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 14px 36px rgba(72, 198, 255, 0.55);
+      filter: brightness(1.08);
+    }
+
+    .download-btn:active {
+      transform: translateY(0);
+    }
+
+    .version-tag {
+      margin-top: 1rem;
+      font-size: 0.85rem;
+      color: rgba(158, 182, 216, 0.75);
+      direction: ltr;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- الساعة الكبيرة في الخلفية وعقاربها تشير للرقم 1 -->
+  <div class="bg-clock-wrap" aria-hidden="true">
+    <svg class="bg-clock" viewBox="0 0 400 400" xmlns="http://w3.org">
+      <!-- الإطار الخارجي والداخلي للساعة -->
+      <circle cx="200" cy="200" r="190" fill="none" stroke="#48c6ff" stroke-width="3" />
+      <circle cx="200" cy="200" r="176" fill="none" stroke="#2864b8" stroke-width="1.5" stroke-dasharray="6 6" />
+      <circle cx="200" cy="200" r="125" fill="none" stroke="#2864b8" stroke-width="1" />
+
+      <!-- علامات الساعات الـ 12 -->
+      <g stroke="#5cc8ff" stroke-linecap="round">
+        <line x1="200" y1="18" x2="200" y2="34" stroke-width="3" />
+        <!-- الرقم 1 (زاوية 30 درجة) مميز ومضيء -->
+        <line x1="291" y1="42" x2="281" y2="59" stroke="#ffffff" stroke-width="4.5" />
+        <line x1="358" y1="109" x2="343" y2="117" stroke-width="2.5" />
+        <line x1="382" y1="200" x2="366" y2="200" stroke-width="3" />
+        <line x1="358" y1="291" x2="343" y2="283" stroke-width="2.5" />
+        <line x1="291" y1="358" x2="283" y2="343" stroke-width="2.5" />
+        <line x1="200" y1="382" x2="200" y2="366" stroke-width="3" />
+        <line x1="109" y1="358" x2="117" y2="343" stroke-width="2.5" />
+        <line x1="42" y1="291" x2="57" y2="283" stroke-width="2.5" />
+        <line x1="18" y1="200" x2="34" y2="200" stroke-width="3" />
+        <line x1="42" y1="109" x2="57" y2="117" stroke-width="2.5" />
+        <line x1="109" y1="42" x2="117" y2="57" stroke-width="2.5" />
+      </g>
+
+      <!-- الرقم 1 بارز في مكانه -->
+      <text x="275" y="78" fill="#8ad8ff" font-size="22" font-weight="bold" text-anchor="middle">1</text>
+
+      <!-- عقربا الساعة يشيران معاً إلى الرقم 1 (زاوية 30 درجة) -->
+      <g transform="rotate(30 200 200)">
+        <!-- العقرب الطويل -->
+        <line x1="200" y1="215" x2="200" y2="48" stroke="#7dd4ff" stroke-width="4" stroke-linecap="round" />
+        <!-- العقرب القصير -->
+        <line x1="200" y1="210" x2="200" y2="95" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round" />
+      </g>
+
+      <!-- مركز العقارب -->
+      <circle cx="200" cy="200" r="9" fill="#48c6ff" />
+      <circle cx="200" cy="200" r="4" fill="#0b1628" />
+    </svg>
+  </div>
+
+  <!-- واجهة التحميل المركزية -->
+  <main class="hero-card">
+    <img src="logo.png" alt="oclock's block" class="game-logo" />
+    <h1 class="game-title">oclock's block</h1>
+    <p class="game-desc">لعبة مكعبات للابداع</p>
+
+    <a href="oclock_engine_linux_v0.1.0.tar.gz" download class="download-btn" id="downloadBtn">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="7 10 12 15 17 10"></polyline>
+        <line x1="12" y1="15" x2="12" y2="3"></line>
+      </svg>
+      <span>تحميل اللعبة</span>
+    </a>
+
+    <div class="version-tag" id="versionTag">v0.1.0-alpha • Desktop & Android</div>
+  </main>
+
+  <script>
+    // محاولة قراءة اسم الملف والإصدار تلقائياً من game_data.json إن وُجد
+    fetch("game_data.json")
+      .then((res) => res.ok ? res.json() : null)
+      .then((data) => {
+        if (!data) return;
+        if (data.game_info && data.game_info.version) {
+          document.getElementById("versionTag").textContent = `${data.game_info.version} • Desktop & Android`;
+        }
+        if (Array.isArray(data.downloads) && data.downloads.length > 0) {
+          document.getElementById("downloadBtn").setAttribute("href", data.downloads[0].file_name);
+        }
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>

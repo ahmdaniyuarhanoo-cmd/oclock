@@ -5,8 +5,19 @@
 
 namespace {
 
-const char* LINE_VS = R"(
-#version 330 core
+std::string makeLineShader(const char* body, bool isFrag) {
+    std::string s;
+#if defined(__ANDROID__) || defined(USE_GLES3)
+    s += "#version 300 es\n";
+    if (isFrag) s += "precision mediump float;\n";
+#else
+    s += "#version 330 core\n";
+#endif
+    s += body;
+    return s;
+}
+
+const char* LINE_VS_BODY = R"(
 layout (location = 0) in vec3 aPos;
 uniform mat4 uMVP;
 void main() {
@@ -14,8 +25,7 @@ void main() {
 }
 )";
 
-const char* LINE_FS = R"(
-#version 330 core
+const char* LINE_FS_BODY = R"(
 out vec4 FragColor;
 uniform vec4 uLineColor;
 void main() {
@@ -36,8 +46,9 @@ BlockHighlightBox::~BlockHighlightBox() {
     }
 }
 
-bool BlockHighlightBox::init() {
-    if (!lineShader_.compile(LINE_VS, LINE_FS)) {
+bool BlockHighlightBox::init() {const std::string vs = makeLineShader(LINE_VS_BODY, false);
+    const std::string fs = makeLineShader(LINE_FS_BODY, true);
+    if (!lineShader_.compile(vs.c_str(), fs.c_str())) {
         return false;
     }
 

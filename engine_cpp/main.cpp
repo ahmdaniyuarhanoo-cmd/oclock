@@ -1,13 +1,19 @@
 // main.cpp
 #define GLM_ENABLE_EXPERIMENTAL
+#include <SDL.h>
+
+#if defined(__ANDROID__) || defined(USE_GLES3)
+#include <GLES3/gl3.h>
+#else
 #include <GL/glew.h>
-#include <GLFW/glfw3.h>
+#endif
+
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtx/rotate_vector.hpp>
 
-#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
+#if defined(__ANDROID__)
 #include "hud_buttons.hpp"
 #endif
 #include "inventory.hpp"
@@ -19,12 +25,27 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
+#include <string>
 
 namespace {
 
-const char* VOXEL_VS = R"(
-#version 330 core
+std::string buildShaderSource(const char* sourceBody, bool isFragment) {
+    std::string out;
+#if defined(__ANDROID__) || defined(USE_GLES3)
+    out += "#version 300 es\n";
+    if (isFragment) {
+        out += "precision mediump float;\n";
+    }
+#else
+    out += "#version 330 core\n";
+#endif
+    out += sourceBody;
+    return out;
+}
+
+const char* VOXEL_VS_BODY = R"(
 layout (location = 0) in vec3 aPos;
 layout (location = 1) in vec3 aNormal;
 layout (location = 2) in vec2 aUV;
@@ -52,8 +73,7 @@ void main() {
 }
 )";
 
-const char* VOXEL_FS = R"(
-#version 330 core
+const char* VOXEL_FS_BODY = R"(
 in vec3 vWorldPos;
 in vec3 vNormal;
 in vec2 vUV;
@@ -85,8 +105,7 @@ void main() {
 }
 )";
 
-const char* UI_VS = R"(
-#version 330 core
+const char* UI_VS_BODY = R"(
 layout (location = 0) in vec2 aLocalPos;
 layout (location = 1) in vec2 aLocalUV;
 
@@ -105,8 +124,7 @@ void main() {
 }
 )";
 
-const char* UI_FS = R"(
-#version 330 core
+const char* UI_FS_BODY = R"(
 in vec2 vUV;
 out vec4 FragColor;
 
@@ -124,123 +142,66 @@ void main() {
 }
 )";
 
-struct AppState {
-    Inventory* inventory = nullptr;
-    PauseMenu* pauseMenu = nullptr;
-#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
-    HudButtons* hudButtons = nullptr;
-#endif
-    World* world = nullptr;
-    glm::vec3* playerPos = nullptr;
-    glm::vec3* eyeOrigin = nullptr;
-    glm::vec3* aimDir = nullptr;
-#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
-    bool* insideCube = nullptr;
-#endif
-    bool* terrainDirty = nullptr;
-    bool* hasCursor = nullptr;
+struct LaunchParams {
+    unsigned int seed = 2026u;
+    std::string worldName = "default";
 };
 
-void syncCursorMode(GLFWwindow* window, const Inventory& inv, const PauseMenu& pause, bool& hasCursor) {
+LaunchParams parseCliArgs(int argc, char** argv) {
+    LaunchParams p;
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--seed" && i + 1 < argc) {
+            p.seed = static_cast<unsigned int>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (arg == "--world" && i + 1 < argc) {
+            p.worldName = argv[++i];
+        }
+    }
+    return p;
+}
+
+void syncCursorMode(const Inventory& inv, const PauseMenu& pause, bool& hasCursor) {
+#if !defined(__ANDROID__)
     bool uiActive = inv.isOpen() || pause.isOpen();
-    glfwSetInputMode(window, GLFW_CURSOR, uiActive ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+    SDL_SetRelativeMouseMode(uiActive ? SDL_FALSE : SDL_TRUE);
+#else
+    (void)inv;
+    (void)pause;
+#endif
     hasCursor = false;
 }
 
-void keyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int /*mods*/) {
-    if (action != GLFW_PRESS) return;
-    auto* st = static_cast<AppState*>(glfwGetWindowUserPointer(window));
-    if (!st || !st->inventory || !st->pauseMenu || !st->hasCursor) return;
-
-    if (key == GLFW_KEY_ESCAPE) {
-        if (st->inventory->isOpen()) {
-            st->inventory->setOpen(false);
-            syncCursorMode(window, *st->inventory, *st->pauseMenu, *st->hasCursor);
-            return;
-        }
-        st->pauseMenu->toggle();
-        syncCursorMode(window, *st->inventory, *st->pauseMenu, *st->hasCursor);
-    }
-}
-
-void scrollCallback(GLFWwindow* window, double /*xoffset*/, double yoffset) {
-    auto* st = static_cast<AppState*>(glfwGetWindowUserPointer(window));
-    if (!st || !st->inventory || st->inventory->isOpen() || (st->pauseMenu && st->pauseMenu->isOpen())) return;
-    int delta = (yoffset > 0.0) ? 1 : ((yoffset < 0.0) ? -1 : 0);
-    st->inventory->scrollHotbar(delta);
-}
-
-void mouseButtonCallback(GLFWwindow* window, int button, int action, int /*mods*/) {
-    auto* st = static_cast<AppState*>(glfwGetWindowUserPointer(window));
-    if (!st || !st->inventory || !st->world) return;
-
-    int w = 1080, h = 680;
-    glfwGetFramebufferSize(window, &w, &h);
-    double mx = 0.0, my = 0.0;
-    glfwGetCursorPos(window, &mx, &my);
-
-#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
-    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && st->hudButtons) {
-        HudButtons::ClickedButton clicked = st->hudButtons->handleClick(mx, my, w, h);
-        if (clicked == HudButtons::ClickedButton::Pause && st->pauseMenu && st->hasCursor) {
-            if (st->inventory->isOpen()) {
-                st->inventory->setOpen(false);
-            }
-            st->pauseMenu->toggle();
-            syncCursorMode(window, *st->inventory, *st->pauseMenu, *st->hasCursor);
-            return;
-        }
-        if (clicked == HudButtons::ClickedButton::Perspective && st->insideCube) {
-            *st->insideCube = !(*st->insideCube);
-            return;
-        }
-    }
-#endif
-
-    if (st->pauseMenu && st->pauseMenu->isOpen()) {
-        if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && st->hasCursor) {
-            PauseMenu::Action act = st->pauseMenu->handleClick(mx, my, w, h);
-            if (act == PauseMenu::Action::Resume) {
-                st->pauseMenu->setOpen(false);
-                syncCursorMode(window, *st->inventory, *st->pauseMenu, *st->hasCursor);
-            } else if (act == PauseMenu::Action::Exit) {
-                glfwSetWindowShouldClose(window, true);
-            }
-        }
-        return;
-    }
-
-    if (st->inventory->isOpen()) {
-        if (button == GLFW_MOUSE_BUTTON_LEFT) {
-            st->inventory->handleMouseClick(mx, my, w, h, action == GLFW_PRESS);
-        }
-        return;
-    }
-
-    if (action != GLFW_PRESS) return;
-
-    RaycastHit hit = st->world->raycast(*st->eyeOrigin, *st->aimDir, 7.5f);
+void applyBlockAction(
+    bool isBreak,
+    World& world,
+    Inventory& inventory,
+    const glm::vec3& playerPos,
+    const glm::vec3& eyeOrigin,
+    const glm::vec3& aimDir,
+    bool& terrainDirty
+) {
+    RaycastHit hit = world.raycast(eyeOrigin, aimDir, 7.5f);
     if (!hit.hit) return;
 
-    if (button == GLFW_MOUSE_BUTTON_LEFT) {
+    if (isBreak) {
         BlockType brokenType = BlockType::Air;
-        if (st->world->breakBlock(hit.blockCoord, brokenType)) {
-            st->inventory->addItem(brokenType, 1);
-            *st->terrainDirty = true;
+        if (world.breakBlock(hit.blockCoord, brokenType)) {
+            inventory.addItem(brokenType, 1);
+            terrainDirty = true;
         }
-    } else if (button == GLFW_MOUSE_BUTTON_RIGHT) {
-        BlockType toPlace = st->inventory->activeBlockType();
+    } else {
+        BlockType toPlace = inventory.activeBlockType();
         if (toPlace != BlockType::Air) {
             glm::ivec3 target = hit.blockCoord + hit.normal;
             constexpr float halfW = 0.42f;
             constexpr float playerH = 1.20f;
             AABB pBox{
-                glm::vec3(st->playerPos->x - halfW, st->playerPos->y - playerH * 0.5f, st->playerPos->z - halfW),
-                glm::vec3(st->playerPos->x + halfW, st->playerPos->y + playerH * 0.5f, st->playerPos->z + halfW)
+                glm::vec3(playerPos.x - halfW, playerPos.y - playerH * 0.5f, playerPos.z - halfW),
+                glm::vec3(playerPos.x + halfW, playerPos.y + playerH * 0.5f, playerPos.z + halfW)
             };
-            if (st->world->placeBlock(target, toPlace, pBox)) {
-                st->inventory->consumeActiveBlock();
-                *st->terrainDirty = true;
+            if (world.placeBlock(target, toPlace, pBox)) {
+                inventory.consumeActiveBlock();
+                terrainDirty = true;
             }
         }
     }
@@ -248,42 +209,95 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int /*mods*
 
 } // namespace
 
-int main() {
-    if (!glfwInit()) return -1;
+int main(int argc, char** argv) {
+    const LaunchParams launch = parseCliArgs(argc, argv);
 
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-
-    GLFWwindow* window = glfwCreateWindow(1080, 680, "oclock", nullptr, nullptr);
-    if (!window) {
-        glfwTerminate();
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        std::cerr << "Failed to initialize SDL2: " << SDL_GetError() << "\n";
         return -1;
     }
 
-    glfwMakeContextCurrent(window);
-    glfwSwapInterval(1);
+#if defined(__ANDROID__) || defined(USE_GLES3)
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+#endif
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
 
+    Uint32 winFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+#if defined(__ANDROID__)
+    winFlags |= SDL_WINDOW_FULLSCREEN;
+#endif
+
+    const std::string winTitle = "oclock — " + launch.worldName;
+    SDL_Window* window = SDL_CreateWindow(
+        winTitle.c_str(),
+        SDL_WINDOWPOS_CENTERED,
+        SDL_WINDOWPOS_CENTERED,
+        1080,
+        680,
+        winFlags
+    );
+    if (!window) {
+        std::cerr << "Failed to create SDL window: " << SDL_GetError() << "\n";
+        SDL_Quit();
+        return -1;
+    }
+
+    SDL_GLContext glContext = SDL_GL_CreateContext(window);
+    if (!glContext) {
+        std::cerr << "Failed to create OpenGL context: " << SDL_GetError() << "\n";
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return -1;
+    }
+
+    SDL_GL_SetSwapInterval(1);
+
+#if !defined(__ANDROID__) && !defined(USE_GLES3)
     glewExperimental = GL_TRUE;
     GLenum glewErr = glewInit();
     if (glewErr != GLEW_OK) {
         std::cerr << "Failed to initialize GLEW: " << glewGetErrorString(glewErr) << "\n";
+        SDL_GL_DeleteContext(glContext);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
         return -1;
     }
+    SDL_SetRelativeMouseMode(SDL_TRUE);
+#endif
 
-    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     glEnable(GL_DEPTH_TEST);
 
+    const std::string voxelVsSrc = buildShaderSource(VOXEL_VS_BODY, false);
+    const std::string voxelFsSrc = buildShaderSource(VOXEL_FS_BODY, true);
+    const std::string uiVsSrc    = buildShaderSource(UI_VS_BODY, false);
+    const std::string uiFsSrc    = buildShaderSource(UI_FS_BODY, true);
+
     ShaderProgram voxelShader, uiShader;
-    if (!voxelShader.compile(VOXEL_VS, VOXEL_FS) || !uiShader.compile(UI_VS, UI_FS)) {
+    if (!voxelShader.compile(voxelVsSrc.c_str(), voxelFsSrc.c_str()) ||
+        !uiShader.compile(uiVsSrc.c_str(), uiFsSrc.c_str())) {
+        SDL_GL_DeleteContext(glContext);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
         return -1;
     }
 
-    World world(2026u);
+    World world(launch.seed);
     world.initTextures();
 
     Sky sky;
-    if (!sky.init(world)) return -1;
+    if (!sky.init(world)) {
+        SDL_GL_DeleteContext(glContext);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return -1;
+    }
 
     Inventory inventory;
     inventory.initRender();
@@ -291,13 +305,18 @@ int main() {
     PauseMenu pauseMenu;
     pauseMenu.init();
 
-#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
+#if defined(__ANDROID__)
     HudButtons hudButtons;
     hudButtons.init();
 #endif
 
     BlockHighlightBox highlightBox;
-    if (!highlightBox.init()) return -1;
+    if (!highlightBox.init()) {
+        SDL_GL_DeleteContext(glContext);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return -1;
+    }
 
     DynamicMesh terrainMesh, charMesh;
     terrainMesh.init();
@@ -314,85 +333,253 @@ int main() {
     glm::vec3 aimDir = camForward;
 
     bool insideCube = true;
-    bool f1WasPressed = false;
-    bool eWasPressed = false;
     bool terrainDirty = true;
     glm::ivec3 lastChunkCenter(999999);
 
-    double prevX = 0.0, prevY = 0.0;
+    double curX = 540.0, curY = 340.0;
     bool hasCursor = false;
-    double lastFrameTime = glfwGetTime();
+    bool running = true;
 
-    AppState state{
-        &inventory,
-        &pauseMenu,
-#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
-        &hudButtons,
+#if defined(__ANDROID__)
+    bool touchCamActive = false;
+    SDL_FingerID touchCamFinger = 0;
+    float lastFingerNormX = 0.0f;
+    float lastFingerNormY = 0.0f;
 #endif
-        &world,
-        &playerPos,
-        &eyeOrigin,
-        &aimDir,
-#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
-        &insideCube,
-#endif
-        &terrainDirty,
-        &hasCursor
-    };
-    glfwSetWindowUserPointer(window, &state);
-    glfwSetKeyCallback(window, keyCallback);
-    glfwSetScrollCallback(window, scrollCallback);
-    glfwSetMouseButtonCallback(window, mouseButtonCallback);
 
-    while (!glfwWindowShouldClose(window)) {
-        double nowTime = glfwGetTime();
-        float dt = static_cast<float>(nowTime - lastFrameTime);
-        lastFrameTime = nowTime;
+    Uint64 lastCounter = SDL_GetPerformanceCounter();
+    const Uint64 startCounter = lastCounter;
+
+    while (running) {
+        const Uint64 nowCounter = SDL_GetPerformanceCounter();
+        const double freq = static_cast<double>(SDL_GetPerformanceFrequency());
+        float dt = static_cast<float>(static_cast<double>(nowCounter - lastCounter) / freq);
+        lastCounter = nowCounter;
         dt = std::clamp(dt, 0.0f, 0.05f);
+        const float nowTime = static_cast<float>(static_cast<double>(nowCounter - startCounter) / freq);
 
-        bool uiLocked = inventory.isOpen() || pauseMenu.isOpen();
+        int winW = 1080, winH = 680;
+        SDL_GL_GetDrawableSize(window, &winW, &winH);
+        if (winH == 0) winH = 1;
 
-        bool eDown = glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;
-        if (eDown && !eWasPressed && !pauseMenu.isOpen()) {
-            inventory.toggleOpen();
-            syncCursorMode(window, inventory, pauseMenu, hasCursor);
-        }
-        eWasPressed = eDown;
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            switch (ev.type) {
+                case SDL_QUIT:
+                    running = false;
+                    break;
 
-        if (!uiLocked) {
-            for (int k = 0; k < Inventory::HOTBAR_SIZE; ++k) {
-                if (glfwGetKey(window, GLFW_KEY_1 + k) == GLFW_PRESS) {
-                    inventory.setSelectedHotbarIndex(k);
+                case SDL_WINDOWEVENT:
+                    if (ev.window.event == SDL_WINDOWEVENT_RESIZED ||
+                        ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+                        SDL_GL_GetDrawableSize(window, &winW, &winH);
+#if defined(__ANDROID__)
+                        hudButtons.layout(winW, winH);
+#endif
+                    }
+                    break;
+
+#if !defined(__ANDROID__)
+                case SDL_KEYDOWN:
+                    if (ev.key.repeat == 0) {
+                        SDL_Scancode sc = ev.key.keysym.scancode;
+                        if (sc == SDL_SCANCODE_ESCAPE) {
+                            if (inventory.isOpen()) {
+                                inventory.setOpen(false);
+                                syncCursorMode(inventory, pauseMenu, hasCursor);
+                            } else {
+                                pauseMenu.toggle();
+                                syncCursorMode(inventory, pauseMenu, hasCursor);
+                            }
+                        } else if (sc == SDL_SCANCODE_E && !pauseMenu.isOpen()) {
+                            inventory.toggleOpen();
+                            syncCursorMode(inventory, pauseMenu, hasCursor);
+                        } else if (sc == SDL_SCANCODE_F1 && !(inventory.isOpen() || pauseMenu.isOpen())) {
+                            insideCube = !insideCube;
+                        } else if (!(inventory.isOpen() || pauseMenu.isOpen())) {
+                            for (int k = 0; k < Inventory::HOTBAR_SIZE; ++k) {
+                                if (sc == static_cast<SDL_Scancode>(SDL_SCANCODE_1 + k)) {
+                                    inventory.setSelectedHotbarIndex(k);
+                                }
+                            }
+                        }
+                    }
+                    break;
+
+                case SDL_MOUSEWHEEL:
+                    if (!inventory.isOpen() && !pauseMenu.isOpen()) {
+                        int delta = (ev.wheel.y > 0) ? 1 : ((ev.wheel.y < 0) ? -1 : 0);
+                        inventory.scrollHotbar(delta);
+                    }
+                    break;
+
+                case SDL_MOUSEMOTION:
+                    curX = static_cast<double>(ev.motion.x);
+                    curY = static_cast<double>(ev.motion.y);
+                    if (!hasCursor) {
+                        hasCursor = true;
+                        break;
+                    }
+                    if (!inventory.isOpen() && !pauseMenu.isOpen()) {
+                        const float sens = 0.003f;
+                        float dx = static_cast<float>(ev.motion.xrel);
+                        float dy = static_cast<float>(ev.motion.yrel);
+                        camForward = glm::normalize(glm::rotate(camForward, -dx * sens, glm::vec3(0, 1, 0)));
+                        lookPitch = glm::clamp(lookPitch + dy * sens, -1.56f, 1.56f);
+                    }
+                    break;
+
+                case SDL_MOUSEBUTTONDOWN:
+                case SDL_MOUSEBUTTONUP: {
+                    curX = static_cast<double>(ev.button.x);
+                    curY = static_cast<double>(ev.button.y);
+                    bool pressed = (ev.type == SDL_MOUSEBUTTONDOWN);
+
+#if defined(ENABLE_TOUCH_UI)
+                    if (ev.button.button == SDL_BUTTON_LEFT && pressed) {
+                        HudButtons::ClickedButton clicked = hudButtons.handleClick(curX, curY, winW, winH);
+                        if (clicked == HudButtons::ClickedButton::Pause) {
+                            if (inventory.isOpen()) inventory.setOpen(false);
+                            pauseMenu.toggle();
+                            syncCursorMode(inventory, pauseMenu, hasCursor);
+                            break;
+                        }
+                        if (clicked == HudButtons::ClickedButton::Perspective) {
+                            insideCube = !insideCube;
+                            break;
+                        }
+                    }
+#endif
+                    if (pauseMenu.isOpen()) {
+                        if (ev.button.button == SDL_BUTTON_LEFT && pressed) {
+                            PauseMenu::Action act = pauseMenu.handleClick(curX, curY, winW, winH);
+                            if (act == PauseMenu::Action::Resume) {
+                                pauseMenu.setOpen(false);
+                                syncCursorMode(inventory, pauseMenu, hasCursor);
+                            } else if (act == PauseMenu::Action::Exit) {
+                                running = false;
+                            }
+                        }
+                        break;
+                    }
+
+                    if (inventory.isOpen()) {
+                        if (ev.button.button == SDL_BUTTON_LEFT) {
+                            inventory.handleMouseClick(curX, curY, winW, winH, pressed);
+                        }
+                        break;
+                    }
+
+                    if (pressed) {
+                        if (ev.button.button == SDL_BUTTON_LEFT) {
+                            applyBlockAction(true, world, inventory, playerPos, eyeOrigin, aimDir, terrainDirty);
+                        } else if (ev.button.button == SDL_BUTTON_RIGHT) {
+                            applyBlockAction(false, world, inventory, playerPos, eyeOrigin, aimDir, terrainDirty);
+                        }
+                    }
+                    break;
                 }
+#endif
+
+#if defined(__ANDROID__)
+                case SDL_FINGERDOWN: {
+                    const bool onBtn = hudButtons.onFingerDown(
+                        ev.tfinger.fingerId,
+                        ev.tfinger.x,
+                        ev.tfinger.y,
+                        winW,
+                        winH
+                    );
+                    curX = static_cast<double>(ev.tfinger.x * static_cast<float>(winW));
+                    curY = static_cast<double>(ev.tfinger.y * static_cast<float>(winH));
+                    if (!onBtn && !touchCamActive) {
+                        touchCamActive = true;
+                        touchCamFinger = ev.tfinger.fingerId;
+                        lastFingerNormX = ev.tfinger.x;
+                        lastFingerNormY = ev.tfinger.y;
+                    }
+                    break;
+                }
+
+                case SDL_FINGERMOTION: {
+                    const bool onBtn = hudButtons.onFingerMotion(
+                        ev.tfinger.fingerId,
+                        ev.tfinger.x,
+                        ev.tfinger.y,
+                        winW,
+                        winH
+                    );
+                    if (!onBtn && touchCamActive && ev.tfinger.fingerId == touchCamFinger) {
+                        float dx = (ev.tfinger.x - lastFingerNormX) * static_cast<float>(winW);
+                        float dy = (ev.tfinger.y - lastFingerNormY) * static_cast<float>(winH);
+                        lastFingerNormX = ev.tfinger.x;
+                        lastFingerNormY = ev.tfinger.y;
+
+                        if (!inventory.isOpen() && !pauseMenu.isOpen()) {
+                            const float sens = 0.0042f;
+                            camForward = glm::normalize(glm::rotate(camForward, -dx * sens, glm::vec3(0, 1, 0)));
+                            lookPitch = glm::clamp(lookPitch + dy * sens, -1.56f, 1.56f);
+                        }
+                    }
+                    break;
+                }
+
+                case SDL_FINGERUP:
+                    hudButtons.onFingerUp(ev.tfinger.fingerId);
+                    if (touchCamActive && ev.tfinger.fingerId == touchCamFinger) {
+                        touchCamActive = false;
+                    }
+                    break;
+#endif
+
+                default:
+                    break;
             }
         }
 
-        bool f1Down = glfwGetKey(window, GLFW_KEY_F1) == GLFW_PRESS;
-        if (f1Down && !f1WasPressed && !uiLocked) insideCube = !insideCube;
-        f1WasPressed = f1Down;
-
-        double cx, cy;
-        glfwGetCursorPos(window, &cx, &cy);
-        if (!hasCursor) { prevX = cx; prevY = cy; hasCursor = true; }
-
-        if (!uiLocked) {
-            float dx = static_cast<float>(cx - prevX);
-            float dy = static_cast<float>(cy - prevY);
-            const float sens = 0.003f;
-            camForward = glm::normalize(glm::rotate(camForward, -dx * sens, glm::vec3(0, 1, 0)));
-            lookPitch = glm::clamp(lookPitch + dy * sens, -1.56f, 1.56f);
-        }
-        prevX = cx;
-        prevY = cy;
-
+        bool uiLocked = inventory.isOpen() || pauseMenu.isOpen();
         glm::vec3 right = glm::normalize(glm::cross(camForward, glm::vec3(0, 1, 0)));
         glm::vec3 wishDir(0.0f);
+        bool jumpRequested = false;
+
+#if !defined(__ANDROID__)
+        const Uint8* keyState = SDL_GetKeyboardState(nullptr);
         if (!uiLocked) {
-            if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) wishDir += camForward;
-            if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) wishDir -= camForward;
-            if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) wishDir += right;
-            if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) wishDir -= right;
-            if (glm::length(wishDir) > 1e-4f) wishDir = glm::normalize(wishDir);
+            if (keyState[SDL_SCANCODE_W]) wishDir += camForward;
+            if (keyState[SDL_SCANCODE_S]) wishDir -= camForward;
+            if (keyState[SDL_SCANCODE_D]) wishDir += right;
+            if (keyState[SDL_SCANCODE_A]) wishDir -= right;
+            jumpRequested = keyState[SDL_SCANCODE_SPACE] != 0;
+        }
+#endif
+
+#if defined(__ANDROID__)
+        TouchHudFrameState touchFrame = hudButtons.consumeFrameState();
+        if (!uiLocked) {
+            if (touchFrame.moveForward)  wishDir += camForward;
+            if (touchFrame.moveBackward) wishDir -= camForward;
+            if (touchFrame.moveRight)    wishDir += right;
+            if (touchFrame.moveLeft)     wishDir -= right;
+            if (touchFrame.jumpHeld)     jumpRequested = true;
+            if (touchFrame.breakPressed) {
+                applyBlockAction(true, world, inventory, playerPos, eyeOrigin, aimDir, terrainDirty);
+            }
+            if (touchFrame.placePressed) {
+                applyBlockAction(false, world, inventory, playerPos, eyeOrigin, aimDir, terrainDirty);
+            }
+        }
+        if (touchFrame.perspectivePressed && !uiLocked) {
+            insideCube = !insideCube;
+        }
+        if (touchFrame.pausePressed) {
+            if (inventory.isOpen()) inventory.setOpen(false);
+            pauseMenu.toggle();
+            syncCursorMode(inventory, pauseMenu, hasCursor);
+        }
+#endif
+
+        if (glm::length(wishDir) > 1e-4f) {
+            wishDir = glm::normalize(wishDir);
         }
 
         constexpr float moveSpeed = 9.0f;
@@ -406,7 +593,7 @@ int main() {
 
         float maxSupportTop = world.maxSupportTopUnderPlayer(playerPos, halfW);
         bool onGround = ((playerPos.y - playerHalfH) <= maxSupportTop + 0.06f) && (playerVel.y <= 0.08f);
-        if (!uiLocked && glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS && onGround) {
+        if (!uiLocked && jumpRequested && onGround) {
             playerVel.y = jumpSpeed;
         }
 
@@ -424,14 +611,11 @@ int main() {
             terrainDirty = false;
         }
 
-        int w, h;
-        glfwGetFramebufferSize(window, &w, &h);
-        if (h == 0) h = 1;
-        glViewport(0, 0, w, h);
+        glViewport(0, 0, winW, winH);
         glClearColor(HORIZON_COLOR.r, HORIZON_COLOR.g, HORIZON_COLOR.b, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        glm::mat4 proj = glm::perspective(glm::radians(60.0f), static_cast<float>(w) / h, 0.1f, VIEW_DISTANCE * 4.0f);
+        glm::mat4 proj = glm::perspective(glm::radians(60.0f), static_cast<float>(winW) / winH, 0.1f, VIEW_DISTANCE * 4.0f);
         aimDir = glm::normalize(camForward * std::cos(lookPitch) - glm::vec3(0, 1, 0) * std::sin(lookPitch));
         eyeOrigin = playerPos + glm::vec3(0.0f, 0.35f, 0.0f);
 
@@ -467,14 +651,14 @@ int main() {
 
         glm::mat4 view = glm::lookAt(camPos, camTarget, glm::vec3(0, 1, 0));
 
-        float sunAngle = static_cast<float>(nowTime) * 0.08f + 0.6f;
+        float sunAngle = nowTime * 0.08f + 0.6f;
         glm::vec3 sunDir = glm::normalize(glm::vec3(
             std::cos(sunAngle) * 0.7f,
             0.55f + 0.35f * std::sin(sunAngle),
             std::sin(sunAngle) * 0.7f
         ));
 
-        sky.render(proj, view, static_cast<float>(nowTime));
+        sky.render(proj, view, nowTime);
 
         voxelShader.use();
         glActiveTexture(GL_TEXTURE0);
@@ -505,17 +689,17 @@ int main() {
             }
         }
 
-        inventory.render(uiShader, world.atlasTexture(), w, h, cx, cy, insideCube);
-        #if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
-        hudButtons.render(uiShader, w, h, cx, cy, insideCube);
-#endif 
-        pauseMenu.render(uiShader, w, h, cx, cy);
+        inventory.render(uiShader, world.atlasTexture(), winW, winH, curX, curY, insideCube);
+#if defined(__ANDROID__)
+        hudButtons.render(uiShader, winW, winH, curX, curY, insideCube);
+#endif
+        pauseMenu.render(uiShader, winW, winH, curX, curY);
 
-        glfwSwapBuffers(window);
-        glfwPollEvents();
+        SDL_GL_SwapWindow(window);
     }
 
-    glfwDestroyWindow(window);
-    glfwTerminate();
+    SDL_GL_DeleteContext(glContext);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
     return 0;
 }

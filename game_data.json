@@ -1,4 +1,5 @@
 {
+  "website_url": "https://ahmdaniyuarhanoo-cmd.github.io/oclock",
   "game_info": {
     "name": "oclock",
     "version": "0.1.0-alpha",
@@ -17,22 +18,34 @@
   "downloads": [
     {
       "id": "linux",
-      "platform": { "ar": "حاسوب لينكس (Linux x64)", "en": "Linux Desktop (x64)" },
+      "platform": {
+        "ar": "حاسوب لينكس (Linux x64)",
+        "en": "Linux Desktop (x64)"
+      },
       "file_name": "oclock_engine_linux_v0.1.0.tar.gz",
+      "url": "https://ahmdaniyuarhanoo-cmd.github.io/oclock/oclock_engine_linux_v0.1.0.tar.gz",
       "size": "4.2 MB",
       "status": "ready"
     },
     {
       "id": "windows",
-      "platform": { "ar": "حاسوب ويندوز (Windows 10/11)", "en": "Windows Desktop (x64)" },
+      "platform": {
+        "ar": "حاسوب ويندوز (Windows 10/11)",
+        "en": "Windows Desktop (x64)"
+      },
       "file_name": "oclock_engine_win_v0.1.0.zip",
+      "url": "https://ahmdaniyuarhanoo-cmd.github.io/oclock/oclock_engine_win_v0.1.0.zip",
       "size": "4.8 MB",
       "status": "soon"
     },
     {
       "id": "android",
-      "platform": { "ar": "هاتف أندرويد (Android APK)", "en": "Android Mobile (APK)" },
+      "platform": {
+        "ar": "هاتف أندرويد (Android APK)",
+        "en": "Android Mobile (APK)"
+      },
       "file_name": "oclock.apk",
+      "url": "https://ahmdaniyuarhanoo-cmd.github.io/oclock/oclock.apk",
       "size": "6.5 MB",
       "status": "ready"
     }
@@ -67,31 +80,52 @@
     "controls": [
       {
         "key": "W A S D",
-        "action": { "ar": "التحرك في جميع الاتجاهات", "en": "Move around the world" }
+        "action": {
+          "ar": "التحرك في جميع الاتجاهات",
+          "en": "Move around the world"
+        }
       },
       {
         "key": "Space",
-        "action": { "ar": "القفز فوق المكعبات", "en": "Jump onto blocks" }
+        "action": {
+          "ar": "القفز فوق المكعبات",
+          "en": "Jump onto blocks"
+        }
       },
       {
         "key": "Mouse Left / Right",
-        "action": { "ar": "كسر البلوكة / وضع البلوكة المختارة", "en": "Break block / Place selected block" }
+        "action": {
+          "ar": "كسر البلوكة / وضع البلوكة المختارة",
+          "en": "Break block / Place selected block"
+        }
       },
       {
         "key": "1 - 9 / Scroll",
-        "action": { "ar": "التبديل بين خانات الشريط السريع", "en": "Switch Hotbar slots" }
+        "action": {
+          "ar": "التبديل بين خانات الشريط السريع",
+          "en": "Switch Hotbar slots"
+        }
       },
       {
         "key": "E",
-        "action": { "ar": "فتح وإغلاق حقيبة الأدوات", "en": "Open / Close Inventory" }
+        "action": {
+          "ar": "فتح وإغلاق حقيبة الأدوات",
+          "en": "Open / Close Inventory"
+        }
       },
       {
         "key": "F1",
-        "action": { "ar": "التبديل بين منظور الشخص الأول والثالث", "en": "Toggle First-Person / Third-Person view" }
+        "action": {
+          "ar": "التبديل بين منظور الشخص الأول والثالث",
+          "en": "Toggle First-Person / Third-Person view"
+        }
       },
       {
         "key": "ESC",
-        "action": { "ar": "إغلاق الحقيبة أو فتح نافذة تأكيد الخروج", "en": "Close Inventory or open Pause/Exit menu" }
+        "action": {
+          "ar": "إغلاق الحقيبة أو فتح نافذة تأكيد الخروج",
+          "en": "Close Inventory or open Pause/Exit menu"
+        }
       }
     ],
     "tips": {

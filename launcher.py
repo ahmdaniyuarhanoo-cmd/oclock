@@ -7,6 +7,7 @@ from pathlib import Path
 
 from graphics_panel import WatchGraphicsController
 from system_panel import SystemPanel
+from updater import SilentUpdater
 
 BASE_W = 480
 BASE_H = 270
@@ -605,6 +606,13 @@ class WatchSectorWindow:
             on_toggle_expand=lambda _expanded: self._position_panel(),
             on_close_launcher=self.close_launcher,
         )
+        self._updater = SilentUpdater(
+            game_dir=str(self.project_dir),
+            on_status=lambda msg: self.root.after(0, lambda m=msg: self.system_panel._set_status(m)),
+            timeout=5.0,
+        )
+        self._updater.start_background()
+
         self.canvas.bind("<Configure>", lambda _e: self._on_resize())
         self._position_panel()
 

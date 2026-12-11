@@ -2,8 +2,12 @@
 #pragma once
 #include "shader.hpp"
 #include "world.hpp"
-#include <GL/glew.h>
 #include <array>
+#if defined(__ANDROID__) || defined(USE_GLES3)
+    #include <GLES3/gl3.h>
+#else
+    #include <GL/glew.h>
+#endif
 
 struct SlotItem {
     BlockType type = BlockType::Air;

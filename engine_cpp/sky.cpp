@@ -5,8 +5,19 @@
 
 namespace {
 
-const char* SKY_VS = R"(
-#version 330 core
+std::string makeSkyShader(const char* body, bool isFrag) {
+    std::string s;
+#if defined(__ANDROID__) || defined(USE_GLES3)
+    s += "#version 300 es\n";
+    if (isFrag) s += "precision mediump float;\n";
+#else
+    s += "#version 330 core\n";
+#endif
+    s += body;
+    return s;
+}
+
+const char* SKY_VS_BODY = R"(
 layout (location = 0) in vec3 aPos;
 uniform mat4 uViewProj;
 out vec3 vDir;
@@ -17,8 +28,7 @@ void main() {
 }
 )";
 
-const char* SKY_FS = R"(
-#version 330 core
+const char* SKY_FS_BODY = R"(
 in vec3 vDir;
 out vec4 FragColor;
 
@@ -45,7 +55,9 @@ void main() {
 } // namespace
 
 bool Sky::init(const World& world) {
-    if (!shader_.compile(SKY_VS, SKY_FS)) {
+    const std::string vs = makeSkyShader(SKY_VS_BODY, false);
+    const std::string fs = makeSkyShader(SKY_FS_BODY, true);
+    if (!shader_.compile(vs.c_str(), fs.c_str())) {
         return false;
     }
     domeMesh_.init();

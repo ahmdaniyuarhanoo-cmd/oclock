@@ -1,7 +1,11 @@
 // shader.hpp
 #pragma once
-#include <GL/glew.h>
 #include <string>
+#if defined(__ANDROID__) || defined(USE_GLES3)
+    #include <GLES3/gl3.h>
+#else
+    #include <GL/glew.h>
+#endif
 
 class ShaderProgram {
 public:

@@ -1,7 +1,11 @@
 // pause_menu.hpp
 #pragma once
 #include "shader.hpp"
-#include <GL/glew.h>
+#if defined(__ANDROID__) || defined(USE_GLES3)
+    #include <GLES3/gl3.h>
+#else
+    #include <GL/glew.h>
+#endif
 
 class PauseMenu {
 public:

@@ -1,0 +1,9 @@
+android-sdk/
+gradle_tool/
+SDL2_src/
+android_project/app/.cxx/
+android_project/app/build/
+android_project/.gradle/
+engine_cpp/glm/
+__pycache__/
+saved_worlds.json

@@ -3,7 +3,7 @@
   "game_info": {
     "name": "oclock",
     "version": "0.1.0-alpha",
-    "release_date": "2026-12-09",
+    "release_date": "2026-12-12",
     "engine": "C++17 / OpenGL 3.3 & GLES 3.0",
     "website_url": "https://ahmdaniyuarhanoo-cmd.github.io/oclock",
     "tagline": {
@@ -23,7 +23,6 @@
         "en": "Linux Desktop (x64)"
       },
       "file_name": "oclock_engine_linux_v0.1.0.tar.gz",
-      "url": "https://ahmdaniyuarhanoo-cmd.github.io/oclock/oclock_engine_linux_v0.1.0.tar.gz",
       "size": "4.2 MB",
       "status": "ready"
     },
@@ -34,7 +33,6 @@
         "en": "Windows Desktop (x64)"
       },
       "file_name": "oclock_engine_win_v0.1.0.zip",
-      "url": "https://ahmdaniyuarhanoo-cmd.github.io/oclock/oclock_engine_win_v0.1.0.zip",
       "size": "4.8 MB",
       "status": "soon"
     },
@@ -45,12 +43,29 @@
         "en": "Android Mobile (APK)"
       },
       "file_name": "oclock.apk",
-      "url": "https://ahmdaniyuarhanoo-cmd.github.io/oclock/oclock.apk",
-      "size": "6.5 MB",
+      "size": "13 MB",
       "status": "ready"
     }
   ],
   "updates": [
+    {
+      "version": "v0.1.1-alpha",
+      "date": "2026-12-12",
+      "title": {
+        "ar": "قائمة رئيسية مدمجة، إنشاء عوالم ببذور جديدة، وضبط العرض الأفقي على أندرويد",
+        "en": "Built-in Main Menu, Custom Seed World Creation & Android Landscape HUD"
+      },
+      "changes": {
+        "ar": [
+          "إضافة قائمة رئيسية مدمجة داخل محرك C++ لاختيار العوالم وإنشاء عوالم ببذور (Seeds) جديدة على الأندرويد والحاسوب.",
+          "فرض وضع العرض الأفقي التلقائي (Landscape) وضبط تخطيط أزرار اللمس (HUD) مع أبعاد شاشة الهاتف الحقيقية عند التشغيل."
+        ],
+        "en": [
+          "Added a built-in C++ main menu for selecting worlds and creating new worlds with custom seeds on Android and Desktop.",
+          "Enforced automatic Landscape orientation and aligned touch HUD button layout with real device screen dimensions on startup."
+        ]
+      }
+    },
     {
       "version": "v0.1.0-alpha",
       "date": "2026-12-09",

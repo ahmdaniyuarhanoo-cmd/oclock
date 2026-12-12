@@ -51,6 +51,12 @@ public:
     bool onFingerDown(int64_t fingerId, float normX, float normY, int screenW, int screenH);
     bool onFingerUp(int64_t fingerId, float normX, float normY, int screenW, int screenH);
 
+    // دعم إدخال نص لوحة مفاتيح الهاتف (SDL_TEXTINPUT / Backspace)
+    void handleTextInput(const char* utf8Text);
+    void handleBackspace();
+    bool isEditingName() const { return editingName_; }
+    void stopTextEditing();
+
     void render(ShaderProgram& uiShader, int screenW, int screenH, double mouseX, double mouseY) const;
 
     unsigned int selectedSeed() const { return selectedSeed_; }
@@ -100,9 +106,13 @@ private:
     int selectedIndex_ = 0;
     int scrollOffset_ = 0;
     unsigned int selectedSeed_ = 2026u;
-    std::string selectedWorldName_ = "Crescent World";
+    std::string selectedWorldName_ = "CRESCENT WORLD";
     unsigned int nextCustomSeed_ = 7042u;
     unsigned int customCounter_ = 1u;
+
+    // خانة اسم العالم الجديد وتعديل الاسم
+    std::string draftWorldName_ = "NEW WORLD 1";
+    bool editingName_ = false;
 
     std::vector<Sparkle> sparkles_;
     std::vector<BgStar> bgStars_;
@@ -122,13 +132,16 @@ private:
     RectF panelRect_{};
     RectF tabRects_[4]{};
     RectF exitCornerRect_{};
+    RectF contentBoxRect_{};
 
-    // منطقة العوالم (عدد غير محدود مع تمرير أعلى/أسفل + إنشاء + حذف)
-    RectF worldRowRects_[3]{};
-    RectF scrollUpRect_{};
-    RectF scrollDownRect_{};
+    // عناصر تبويب العوالم (Worlds)
+    RectF nameInputRect_{};
+    RectF renameBtnRect_{};
     RectF createWorldRect_{};
     RectF deleteWorldRect_{};
+    RectF scrollUpRect_{};
+    RectF scrollDownRect_{};
+    RectF worldRowRects_[3]{};
 
     // زر بدء اللعب الكبير في أسفل اللوحة
     RectF startBtnRect_{};
@@ -144,7 +157,9 @@ private:
     void ensureSelectionVisible();
     void scrollWorlds(int deltaRows);
     void createNewWorldPreset();
+    void renameSelectedWorld();
     void deleteSelectedWorld();
+    void setEditingName(bool enable);
     Action evaluatePointClick(float px, float py, int screenW, int screenH);
 
     void rebuildWatchTexture(Tab tab) const;
@@ -181,6 +196,31 @@ private:
         const glm::vec4& fillCol,
         const glm::vec4& borderCol,
         float borderPx
+    ) const;
+
+    // رسم النصوص بالخط البكسلي 5x7 عبر drawQuad
+    static const uint8_t* glyph5x7(char c);
+    float measureText5x7(const std::string& text, float pxSize, float letterSpacingPx = 1.0f) const;
+    void drawText5x7(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        const std::string& text,
+        float x,
+        float y,
+        float pxSize,
+        const glm::vec4& color,
+        float maxWidth = -1.0f,
+        float letterSpacingPx = 1.0f
+    ) const;
+    void drawCenteredText5x7(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        const std::string& text,
+        const RectF& box,
+        float pxSize,
+        const glm::vec4& color
     ) const;
 
     void drawRotatedNeedle(
@@ -265,5 +305,13 @@ private:
         const RectF& btn,
         bool up,
         const glm::vec4& col
+    ) const;
+
+    void renderActiveTabContent(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        float mx,
+        float my
     ) const;
 };

@@ -377,6 +377,7 @@ int main(int argc, char** argv) {
         lookPitch = 0.05f;
         lastChunkCenter = glm::ivec3(999999);
         terrainDirty = true;
+        mainMenu.stopTextEditing();
         gameState = GameState::Playing;
         syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
     };
@@ -429,20 +430,42 @@ int main(int argc, char** argv) {
 #endif
                     }
                     break;
+                case SDL_TEXTINPUT:
+                  if (gameState == GameState::MainMenu) {
+                      mainMenu.handleTextInput(ev.text.text);
+                  }
+                  break;
 
-#if !defined(__ANDROID__)
                 case SDL_KEYDOWN:
                     if (ev.key.repeat == 0) {
                         SDL_Scancode sc = ev.key.keysym.scancode;
                         if (gameState == GameState::MainMenu) {
-                            if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_SPACE) {
+                            if (sc == SDL_SCANCODE_BACKSPACE && mainMenu.isEditingName()) {
+                                mainMenu.handleBackspace();
+                                break;
+                            }
+                            if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) {
+                                if (mainMenu.isEditingName()) {
+                                    mainMenu.stopTextEditing();
+                                } else {
+                                    startWorldWithSeed(mainMenu.selectedSeed());
+                                }
+                                break;
+                            }
+                            if (sc == SDL_SCANCODE_SPACE && !mainMenu.isEditingName()) {
                                 startWorldWithSeed(mainMenu.selectedSeed());
-                            } else if (sc == SDL_SCANCODE_ESCAPE) {
-                                running = false;
+                                break;
+                            }
+                            if (sc == SDL_SCANCODE_ESCAPE) {
+                                if (mainMenu.isEditingName()) {
+                                    mainMenu.stopTextEditing();
+                                } else {
+                                    running = false;
+                                }
                             }
                             break;
                         }
-
+    #if !defined(__ANDROID__)
                         if (sc == SDL_SCANCODE_ESCAPE) {
                             if (inventory.isOpen()) {
                                 inventory.setOpen(false);
@@ -463,9 +486,11 @@ int main(int argc, char** argv) {
                                 }
                             }
                         }
+    #endif
                     }
                     break;
 
+#if !defined(__ANDROID__)
                 case SDL_MOUSEWHEEL:
                     if (gameState == GameState::Playing && !inventory.isOpen() && !pauseMenu.isOpen()) {
                         int delta = (ev.wheel.y > 0) ? 1 : ((ev.wheel.y < 0) ? -1 : 0);

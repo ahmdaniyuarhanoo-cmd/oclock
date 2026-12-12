@@ -7,3 +7,9 @@ android_project/.gradle/
 engine_cpp/glm/
 __pycache__/
 saved_worlds.json
+SDL2_win/
+GLEW_win/
+engine_cpp/*.exe
+engine_cpp/*.res
+engine_cpp/*.ico
+engine_cpp/*.rc

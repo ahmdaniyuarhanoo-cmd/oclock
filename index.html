@@ -29,7 +29,8 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      overflow: hidden;
+      overflow-x: hidden;
+      padding: 1.5rem 0;
       position: relative;
     }
 
@@ -57,10 +58,10 @@
       flex-direction: column;
       align-items: center;
       text-align: center;
-      padding: 2.4rem 2rem;
+      padding: 2.2rem 1.8rem;
       max-width: 460px;
       width: 92%;
-      background: rgba(11, 22, 40, 0.74);
+      background: rgba(11, 22, 40, 0.76);
       backdrop-filter: blur(12px);
       border: 1px solid rgba(110, 185, 255, 0.25);
       border-radius: 24px;
@@ -68,35 +69,35 @@
     }
 
     .game-logo {
-      width: 124px;
-      height: 124px;
+      width: 116px;
+      height: 116px;
       object-fit: cover;
       border-radius: 24px;
       border: 2px solid rgba(95, 200, 255, 0.45);
       box-shadow: 0 12px 32px rgba(27, 108, 229, 0.35);
-      margin-bottom: 1.2rem;
+      margin-bottom: 1.1rem;
     }
 
     .game-title {
-      font-size: 2.05rem;
+      font-size: 2rem;
       font-weight: 800;
       letter-spacing: 0.5px;
       color: #ffffff;
-      margin-bottom: 0.45rem;
+      margin-bottom: 0.4rem;
       direction: ltr;
     }
 
     .game-desc {
-      font-size: 1.12rem;
+      font-size: 1.1rem;
       color: var(--text-muted);
-      margin-bottom: 1.7rem;
+      margin-bottom: 1.5rem;
       line-height: 1.6;
     }
 
     .downloads-stack {
       display: flex;
       flex-direction: column;
-      gap: 0.85rem;
+      gap: 0.75rem;
       width: 100%;
     }
 
@@ -106,26 +107,32 @@
       justify-content: center;
       gap: 0.65rem;
       width: 100%;
-      padding: 0.95rem 1.6rem;
-      font-size: 1.12rem;
+      padding: 0.9rem 1.4rem;
+      font-size: 1.08rem;
       font-weight: 700;
       color: #ffffff;
       text-decoration: none;
-      border-radius: 16px;
+      border-radius: 15px;
       transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
       cursor: pointer;
     }
 
-    .btn-desktop {
-      background: linear-gradient(135deg, #2484ff 0%, #1555c4 100%);
-      border: 1px solid rgba(145, 215, 255, 0.5);
-      box-shadow: 0 10px 26px rgba(27, 108, 229, 0.42);
+    .btn-windows {
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      border: 1px solid rgba(147, 197, 253, 0.5);
+      box-shadow: 0 10px 24px rgba(37, 99, 235, 0.4);
+    }
+
+    .btn-linux {
+      background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+      border: 1px solid rgba(125, 211, 252, 0.45);
+      box-shadow: 0 10px 24px rgba(2, 132, 199, 0.35);
     }
 
     .btn-android {
       background: linear-gradient(135deg, #16a34a 0%, #0f766e 100%);
       border: 1px solid rgba(110, 245, 185, 0.45);
-      box-shadow: 0 10px 26px rgba(16, 163, 74, 0.36);
+      box-shadow: 0 10px 24px rgba(16, 163, 74, 0.36);
     }
 
     .download-btn:hover {
@@ -138,7 +145,7 @@
     }
 
     .version-tag {
-      margin-top: 1.1rem;
+      margin-top: 1rem;
       font-size: 0.85rem;
       color: rgba(158, 182, 216, 0.78);
       direction: ltr;
@@ -186,25 +193,32 @@
     <p class="game-desc">لعبة مكعبات للابداع</p>
 
     <div class="downloads-stack">
-      <a href="oclock_engine_linux_v0.1.0.tar.gz" download class="download-btn btn-desktop" id="downloadDesktopBtn">
-        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <a href="oclock_windows_v0.1.1.zip" download class="download-btn btn-windows">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M3 5.5L10.5 4.4V11.5H3V5.5ZM11.5 4.3L21 3V11.5H11.5V4.3ZM3 12.5H10.5V19.6L3 18.5V12.5ZM11.5 12.5H21V21L11.5 19.7V12.5Z"/>
+        </svg>
+        <span>تحميل للويندوز (Windows)</span>
+      </a>
+
+      <a href="oclock_engine_linux_v0.1.0.tar.gz" download class="download-btn btn-linux">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
           <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
           <line x1="8" y1="21" x2="16" y2="21"></line>
           <line x1="12" y1="17" x2="12" y2="21"></line>
         </svg>
-        <span>تحميل للحاسوب (Linux)</span>
+        <span>تحميل للينكس (Linux)</span>
       </a>
 
-      <a href="oclock.apk" download class="download-btn btn-android" id="downloadAndroidBtn">
-        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <a href="oclock.apk" download class="download-btn btn-android">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
           <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
           <line x1="12" y1="18" x2="12.01" y2="18"></line>
         </svg>
-        <span>تحميل للأندرويد (APK)</span>
+        <span>تحميل للأندرويد (Android APK)</span>
       </a>
     </div>
 
-    <div class="version-tag" id="versionTag">v0.1.0-alpha • Desktop & Android</div>
+    <div class="version-tag" id="versionTag">v0.1.1-alpha • Windows, Linux & Android</div>
   </main>
 
   <script>
@@ -213,7 +227,7 @@
       .then((data) => {
         if (!data) return;
         if (data.game_info && data.game_info.version) {
-          document.getElementById("versionTag").textContent = `${data.game_info.version} • Desktop & Android`;
+          document.getElementById("versionTag").textContent = `${data.game_info.version} • Windows, Linux & Android`;
         }
       })
       .catch(() => {});

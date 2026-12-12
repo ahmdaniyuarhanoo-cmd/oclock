@@ -596,43 +596,36 @@ int main(int argc, char** argv) {
                         break;
                     }
 
-                    const bool onBtn = hudButtons.onFingerDown(
+                    if (inventory.isOpen()) {
+                        inventory.handleMouseClick(curX, curY, winW, winH, true);
+                    }
+
+                    hudButtons.onFingerDown(
                         ev.tfinger.fingerId,
                         ev.tfinger.x,
                         ev.tfinger.y,
                         winW,
-                        winH
+                        winH,
+                        inventory.isOpen()
                     );
-                    if (!onBtn && !touchCamActive) {
-                        touchCamActive = true;
-                        touchCamFinger = ev.tfinger.fingerId;
-                        lastFingerNormX = ev.tfinger.x;
-                        lastFingerNormY = ev.tfinger.y;
-                    }
                     break;
                 }
 
                 case SDL_FINGERMOTION: {
                     if (gameState != GameState::Playing || pauseMenu.isOpen()) break;
-                    const bool onBtn = hudButtons.onFingerMotion(
+                    curX = static_cast<double>(ev.tfinger.x * static_cast<float>(winW));
+                    curY = static_cast<double>(ev.tfinger.y * static_cast<float>(winH));
+                    if (inventory.isOpen()) {
+                        inventory.handleMouseClick(curX, curY, winW, winH, true);
+                        break;
+                    }
+                    hudButtons.onFingerMotion(
                         ev.tfinger.fingerId,
                         ev.tfinger.x,
                         ev.tfinger.y,
                         winW,
                         winH
                     );
-                    if (!onBtn && touchCamActive && ev.tfinger.fingerId == touchCamFinger) {
-                        float dx = (ev.tfinger.x - lastFingerNormX) * static_cast<float>(winW);
-                        float dy = (ev.tfinger.y - lastFingerNormY) * static_cast<float>(winH);
-                        lastFingerNormX = ev.tfinger.x;
-                        lastFingerNormY = ev.tfinger.y;
-
-                        if (!inventory.isOpen()) {
-                            const float sens = 0.0042f;
-                            camForward = glm::normalize(glm::rotate(camForward, -dx * sens, glm::vec3(0, 1, 0)));
-                            lookPitch = glm::clamp(lookPitch + dy * sens, -1.56f, 1.56f);
-                        }
-                    }
                     break;
                 }
 
@@ -649,8 +642,7 @@ int main(int argc, char** argv) {
                             }
                         }
                         break;
-                }
-
+                    }
 
                     if (pauseMenu.isOpen()) {
                         PauseMenu::Action act = pauseMenu.handleClick(px, py, winW, winH);
@@ -666,10 +658,17 @@ int main(int argc, char** argv) {
                         break;
                     }
 
-                    hudButtons.onFingerUp(ev.tfinger.fingerId);
-                    if (touchCamActive && ev.tfinger.fingerId == touchCamFinger) {
-                        touchCamActive = false;
+                    if (inventory.isOpen()) {
+                        inventory.handleMouseClick(curX, curY, winW, winH, false);
                     }
+
+                    hudButtons.onFingerUp(
+                        ev.tfinger.fingerId,
+                        ev.tfinger.x,
+                        ev.tfinger.y,
+                        winW,
+                        winH
+                    );
                     break;
                 }
 #endif
@@ -712,29 +711,49 @@ int main(int argc, char** argv) {
 #endif
 
 #if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
-        TouchHudFrameState touchFrame = hudButtons.consumeFrameState();
+#if defined(__ANDROID__)
+        hudButtons.update(nowTime, true);
+#else
+        hudButtons.update(nowTime, false);
+#endif
         if (!uiLocked) {
-            if (touchFrame.moveForward)  wishDir += camForward;
-            if (touchFrame.moveBackward) wishDir -= camForward;
-            if (touchFrame.moveRight)    wishDir += right;
-            if (touchFrame.moveLeft)     wishDir -= right;
-            if (touchFrame.jumpHeld)     jumpRequested = true;
-            if (touchFrame.breakPressed) {
+            float lookDx = 0.0f, lookDy = 0.0f;
+            if (hudButtons.consumeLookDelta(lookDx, lookDy)) {
+                const float touchSens = 0.0042f;
+                camForward = glm::normalize(glm::rotate(camForward, -lookDx * touchSens, glm::vec3(0, 1, 0)));
+                lookPitch = glm::clamp(lookPitch + lookDy * touchSens, -1.56f, 1.56f);
+            }
+
+            float jx = hudButtons.moveX();
+            float jy = hudButtons.moveY();
+            if (std::abs(jx) > 0.01f || std::abs(jy) > 0.01f) {
+                wishDir += camForward * (-jy) + right * jx;
+            }
+
+            if (hudButtons.consumeJumpPressed()) {
+                jumpRequested = true;
+            }
+            if (hudButtons.consumeBreakPressed()) {
                 applyBlockAction(true, world, inventory, playerPos, eyeOrigin, aimDir, terrainDirty);
             }
-            if (touchFrame.placePressed) {
+            if (hudButtons.consumePlacePressed()) {
                 applyBlockAction(false, world, inventory, playerPos, eyeOrigin, aimDir, terrainDirty);
             }
         }
-        if (touchFrame.perspectivePressed && !uiLocked) {
+        if (hudButtons.consumeBagToggled() && !pauseMenu.isOpen()) {
+            inventory.toggleOpen();
+            syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
+        }
+        if (hudButtons.consumeViewToggled() && !uiLocked) {
             insideCube = !insideCube;
         }
-        if (touchFrame.pausePressed) {
+        if (hudButtons.consumePauseToggled()) {
             if (inventory.isOpen()) inventory.setOpen(false);
             pauseMenu.toggle();
             syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
         }
 #endif
+
 
         if (glm::length(wishDir) > 1e-4f) {
             wishDir = glm::normalize(wishDir);
@@ -845,7 +864,7 @@ int main(int argc, char** argv) {
 
         inventory.render(uiShader, world.atlasTexture(), winW, winH, curX, curY, insideCube);
 #if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
-        hudButtons.render(uiShader, winW, winH, curX, curY, insideCube);
+        hudButtons.render(uiShader, winW, winH, inventory.isOpen(), !insideCube, inventory.selectedHotbarIndex());
 #endif
         pauseMenu.render(uiShader, winW, winH, curX, curY);
 

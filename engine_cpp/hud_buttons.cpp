@@ -5,154 +5,14 @@
 
 namespace {
 
-struct UiVert {
+struct HudVert {
     float x;
     float y;
     float u;
     float v;
 };
 
-constexpr int ICON_N = 12;
-
-// 1) أزرار الحركة: أسهم اتجاهية عريضة 12x12
-constexpr const char* ARROW_UP_PATTERN[ICON_N] = {
-    ".....##.....",
-    "....####....",
-    "...######...",
-    "..########..",
-    ".##########.",
-    "############",
-    "...######...",
-    "...######...",
-    "...######...",
-    "...######...",
-    "...######...",
-    "............"
-};
-
-constexpr const char* ARROW_DOWN_PATTERN[ICON_N] = {
-    "............",
-    "...######...",
-    "...######...",
-    "...######...",
-    "...######...",
-    "...######...",
-    "############",
-    ".##########.",
-    "..########..",
-    "...######...",
-    "....####....",
-    ".....##....."
-};
-
-constexpr const char* ARROW_LEFT_PATTERN[ICON_N] = {
-    ".....#......",
-    "....##......",
-    "...###......",
-    "..####......",
-    ".#####......",
-    "############",
-    "############",
-    ".#####......",
-    "..####......",
-    "...###......",
-    "....##......",
-    ".....#......"
-};
-
-constexpr const char* ARROW_RIGHT_PATTERN[ICON_N] = {
-    "......#.....",
-    "......##....",
-    "......###...",
-    "......####..",
-    "......#####.",
-    "############",
-    "############",
-    "......#####.",
-    "......####..",
-    "......###...",
-    "......##....",
-    "......#....."
-};
-
-// 2) زر القفز: سهمان صاعدان متتاليان ('#' السفلي، 'O' العلوي بلون سماوي مشرق)
-constexpr const char* JUMP_DOUBLE_UP_PATTERN[ICON_N] = {
-    ".....OO.....",
-    "....OOOO....",
-    "...OOOOOO...",
-    "..OO.OO.OO..",
-    ".....OO.....",
-    ".....##.....",
-    "....####....",
-    "...######...",
-    "..##.##.##..",
-    ".....##.....",
-    "............",
-    "............"
-};
-
-// 3) زر الكسر: معول بكسلي مائل ('O' رأس كريستالي أزرق فاتح، '#' مقبض عنبري/خشبي)
-constexpr const char* PICKAXE_PATTERN[ICON_N] = {
-    ".....OOOOOO.",
-    "...OOOOOOOO.",
-    "..OOO....OOO",
-    ".OOO......OO",
-    ".OO........O",
-    "..O.....##..",
-    ".......##...",
-    "......##....",
-    ".....##.....",
-    "....##......",
-    "...##.......",
-    "..##........"
-};
-
-// 4) زر البناء: مكعب بكسلي مجسم ('O' أبيض للوجه العلوي، '#' أخضر زمردي فاتح للجوانب)
-constexpr const char* CUBE_BLOCK_PATTERN[ICON_N] = {
-    ".....OO.....",
-    "...OOOOOO...",
-    ".OOOOOOOOOO.",
-    "OOOOOOOOOOOO",
-    "##.OOOOOO.##",
-    "####.OO.####",
-    "######..####",
-    "########.###",
-    "##########.#",
-    ".##########.",
-    "...########.",
-    ".....####..."
-};
-
-// الترس والعين العلويان (12x12)
-constexpr const char* GEAR_PATTERN[ICON_N] = {
-    "....####....",
-    "....####....",
-    "..##....##..",
-    ".###.##.###.",
-    "####.##.####",
-    "###..OO..###",
-    "###..OO..###",
-    "####.##.####",
-    ".###.##.###.",
-    "..##....##..",
-    "....####....",
-    "....####...."
-};
-
-constexpr const char* EYE_PATTERN[ICON_N] = {
-    "............",
-    "............",
-    "...######...",
-    ".##......##.",
-    "##...OO...##",
-    "#...OOOO...#",
-    "#...OOOO...#",
-    "##...OO...##",
-    ".##......##.",
-    "...######...",
-    "............",
-    "............"
-};
+constexpr float TWO_PI = 6.28318530718f;
 
 } // namespace
 
@@ -168,7 +28,7 @@ HudButtons::~HudButtons() {
 }
 
 bool HudButtons::init() {
-    const UiVert verts[6] = {
+    const HudVert verts[6] = {
         {0.0f, 0.0f, 0.0f, 0.0f},
         {1.0f, 0.0f, 1.0f, 0.0f},
         {1.0f, 1.0f, 1.0f, 1.0f},
@@ -186,29 +46,13 @@ bool HudButtons::init() {
     glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);
 
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(UiVert), reinterpret_cast<const void*>(offsetof(UiVert, x)));
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(HudVert), reinterpret_cast<const void*>(offsetof(HudVert, x)));
 
     glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(UiVert), reinterpret_cast<const void*>(offsetof(UiVert, u)));
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(HudVert), reinterpret_cast<const void*>(offsetof(HudVert, u)));
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
-
-    buttons_ = {
-        {"pause",       0, 0, 56, 56, false, -1},
-        {"perspective", 0, 0, 56, 56, false, -1},
-
-        // أسفل اليسار: حركة (أمام، خلف، يسار، يمين)
-        {"move_fwd",    0, 0, 60, 60, false, -1},
-        {"move_back",   0, 0, 60, 60, false, -1},
-        {"move_left",   0, 0, 60, 60, false, -1},
-        {"move_right",  0, 0, 60, 60, false, -1},
-
-        // أسفل اليمين: فعل (قفز، كسر، بناء)
-        {"jump",        0, 0, 66, 66, false, -1},
-        {"break_block", 0, 0, 66, 66, false, -1},
-        {"place_block", 0, 0, 66, 66, false, -1},
-    };
 
     layout(screenW_, screenH_);
     return true;
@@ -218,102 +62,160 @@ void HudButtons::layout(int screenW, int screenH) {
     screenW_ = std::max(320, screenW);
     screenH_ = std::max(240, screenH);
 
-    const int minDim = std::min(screenW_, screenH_);
-    const float topBtn = std::clamp(static_cast<float>(minDim) * 0.075f, 44.0f, 76.0f);
-    const float moveSz = std::clamp(static_cast<float>(minDim) * 0.095f, 52.0f, 82.0f);
-    const float actSz  = std::clamp(static_cast<float>(minDim) * 0.105f, 58.0f, 90.0f);
-    const float margin = std::clamp(topBtn * 0.22f, 12.0f, 22.0f);
-    const float gapTop = std::clamp(topBtn * 0.18f, 8.0f, 16.0f);
-    const float moveGap = 8.0f;
-    const float actGap  = 10.0f;
-
     const float fw = static_cast<float>(screenW_);
     const float fh = static_cast<float>(screenH_);
+    const float margin = std::clamp(std::min(fw, fh) * 0.032f, 12.0f, 24.0f);
 
-    auto setRect = [&](const std::string& id, float x, float y, float w, float h) {
-        for (auto& b : buttons_) {
-            if (b.id == id) {
-                b.x = x;
-                b.y = y;
-                b.w = w;
-                b.h = h;
-                return;
-            }
-        }
+    // 1. عصا التحكم المربعة الشفافة في أسفل اليسار
+    const float joySize = std::clamp(std::min(fw, fh) * 0.25f, 96.0f, 148.0f);
+    joyOuterRect_ = {
+        margin,
+        fh - joySize - margin,
+        joySize,
+        joySize
+    };
+    joyThumbSize_ = std::clamp(joySize * 0.34f, 30.0f, 50.0f);
+
+    // 2. زر القفز وحده في أسفل اليمين
+    const float jumpSize = std::clamp(std::min(fw, fh) * 0.145f, 56.0f, 84.0f);
+    jumpRect_ = {
+        fw - jumpSize - margin,
+        fh - jumpSize - margin,
+        jumpSize,
+        jumpSize
     };
 
-    // أعلى اليمين: الترس والعين
-    setRect("pause",       fw - margin - topBtn, margin, topBtn, topBtn);
-    setRect("perspective", fw - margin - topBtn * 2.0f - gapTop, margin, topBtn, topBtn);
-
-    // أسفل اليسار: أمام / خلف / يسار / يمين
-    const float dpadX = margin + moveSz + moveGap;
-    const float dpadY = fh - margin - (moveSz * 2.0f + moveGap);
-    setRect("move_fwd",   dpadX,                           dpadY,                  moveSz, moveSz);
-    setRect("move_back",  dpadX,                           dpadY + moveSz + moveGap, moveSz, moveSz);
-    setRect("move_left",  margin,                          dpadY + moveSz + moveGap, moveSz, moveSz);
-    setRect("move_right", margin + (moveSz + moveGap) * 2.0f, dpadY + moveSz + moveGap, moveSz, moveSz);
-
-    // أسفل اليمين: قفز (أعلى)، كسر (يسار أسفل)، بناء (يمين أسفل)
-    const float rightX = fw - margin - actSz;
-    const float bottomY = fh - margin - actSz;
-    setRect("jump",        rightX,                    bottomY - (actSz + actGap), actSz, actSz);
-    setRect("break_block", rightX - (actSz + actGap), bottomY,                   actSz, actSz);
-    setRect("place_block", rightX,                    bottomY,                   actSz, actSz);
+    // 3. أزرار علوية صغيرة (الحقيبة، المنظور، الإيقاف)
+    const float topBtn = std::clamp(std::min(fw, fh) * 0.095f, 36.0f, 48.0f);
+    const float gap = 8.0f;
+    pauseRect_ = {fw - topBtn - margin, margin, topBtn, topBtn};
+    viewRect_  = {pauseRect_.x - topBtn - gap, margin, topBtn, topBtn};
+    bagRect_   = {viewRect_.x - topBtn - gap, margin, topBtn, topBtn};
 }
 
-bool HudButtons::contains(const HudButtonItem& b, float px, float py) {
-    return (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h);
+bool HudButtons::contains(const RectF& r, float px, float py) {
+    return (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h);
 }
 
-void HudButtons::registerInstantAction(const std::string& id) {
-    if (id == "break_block") pendingBreak_ = true;
-    else if (id == "place_block") pendingPlace_ = true;
-    else if (id == "pause") pendingPause_ = true;
-    else if (id == "perspective") pendingPerspective_ = true;
-}
+void HudButtons::updateJoystickFromPoint(float px, float py) {
+    const float cx = joyOuterRect_.x + joyOuterRect_.w * 0.5f;
+    const float cy = joyOuterRect_.y + joyOuterRect_.h * 0.5f;
+    const float maxTravel = std::max(8.0f, (joyOuterRect_.w - joyThumbSize_) * 0.5f);
 
-HudButtons::ClickedButton HudButtons::idToClicked(const std::string& id) const {
-    if (id == "pause") return ClickedButton::Pause;
-    if (id == "perspective") return ClickedButton::Perspective;
-    if (id == "move_fwd") return ClickedButton::MoveForward;
-    if (id == "move_back") return ClickedButton::MoveBackward;
-    if (id == "move_right") return ClickedButton::MoveRight;
-    if (id == "move_left") return ClickedButton::MoveLeft;
-    if (id == "jump") return ClickedButton::Jump;
-    if (id == "break_block") return ClickedButton::BreakBlock;
-    if (id == "place_block") return ClickedButton::PlaceBlock;
-    return ClickedButton::None;
-}
-
-HudButtons::ClickedButton HudButtons::handleClick(double mouseX, double mouseY, int screenW, int screenH) {
-    layout(screenW, screenH);
-    const float px = static_cast<float>(mouseX);
-    const float py = static_cast<float>(mouseY);
-
-    for (auto& b : buttons_) {
-        if (contains(b, px, py)) {
-            registerInstantAction(b.id);
-            return idToClicked(b.id);
-        }
+    float dx = px - cx;
+    float dy = py - cy;
+    float dist = std::hypot(dx, dy);
+    if (dist > maxTravel && dist > 1e-5f) {
+        float scale = maxTravel / dist;
+        dx *= scale;
+        dy *= scale;
     }
-    return ClickedButton::None;
+
+    joyThumbOffsetX_ = dx;
+    joyThumbOffsetY_ = dy;
+    moveX_ = std::clamp(dx / maxTravel, -1.0f, 1.0f);
+    moveY_ = std::clamp(dy / maxTravel, -1.0f, 1.0f);
 }
 
-bool HudButtons::onFingerDown(int64_t fingerId, float normX, float normY, int screenW, int screenH) {
+void HudButtons::resetJoystick() {
+    joyFingerId_ = -1;
+    joyThumbOffsetX_ = 0.0f;
+    joyThumbOffsetY_ = 0.0f;
+    moveX_ = 0.0f;
+    moveY_ = 0.0f;
+}
+
+void HudButtons::cancelWorldGesture() {
+    worldFingerId_ = -1;
+    worldDraggedBeyondThreshold_ = false;
+    worldHoldBreakFired_ = false;
+    holdProgress_ = 0.0f;
+}
+
+void HudButtons::update(float elapsedSec, bool touchActive) {
+    float dt = 0.016f;
+    if (hasLastUpdate_) {
+        dt = std::clamp(elapsedSec - lastUpdateSec_, 0.0f, 0.1f);
+    } else {
+        lastUpdateSec_ = elapsedSec;
+        hasLastUpdate_ = true;
+    }
+    lastUpdateSec_ = elapsedSec;
+    elapsedSec_ = elapsedSec;
+    touchActive_ = touchActive;
+
+    // معالجة الضغط المطوّل لكسر البلوكة عند ثبات الإصبع دون سحب
+    if (worldFingerId_ != -1 && !worldDraggedBeyondThreshold_ && !worldHoldBreakFired_) {
+        float heldSec = std::max(0.0f, elapsedSec_ - worldDownTime_);
+        holdProgress_ = std::clamp(heldSec / HOLD_BREAK_SEC, 0.0f, 1.0f);
+        if (heldSec >= HOLD_BREAK_SEC) {
+            worldHoldBreakFired_ = true;
+            holdProgress_ = 1.0f;
+            breakPressed_ = true;
+        }
+    } else if (worldFingerId_ == -1 || worldDraggedBeyondThreshold_) {
+        holdProgress_ = 0.0f;
+    }
+}
+
+bool HudButtons::onFingerDown(int64_t fingerId, float normX, float normY, int screenW, int screenH, bool bagOpen) {
     layout(screenW, screenH);
     const float px = normX * static_cast<float>(screenW_);
     const float py = normY * static_cast<float>(screenH_);
+    touchActive_ = true;
 
-    for (auto& b : buttons_) {
-        if (contains(b, px, py)) {
-            b.held = true;
-            b.activeFingerId = static_cast<int>(fingerId);
-            registerInstantAction(b.id);
-            return true;
-        }
+    // الأزرار العلوية (الحقيبة، المنظور، الإيقاف)
+    if (contains(bagRect_, px, py)) {
+        bagToggled_ = true;
+        return true;
     }
-    return false;
+    if (!bagOpen && contains(viewRect_, px, py)) {
+        viewToggled_ = true;
+        return true;
+    }
+    if (!bagOpen && contains(pauseRect_, px, py)) {
+        pauseToggled_ = true;
+        return true;
+    }
+
+    if (bagOpen) {
+        return false;
+    }
+
+    // زر القفز في أسفل اليمين
+    if (contains(jumpRect_, px, py)) {
+        if (jumpFingerId_ == -1) {
+            jumpFingerId_ = fingerId;
+            jumpHeld_ = true;
+            jumpPressed_ = true;
+        }
+        return true;
+    }
+
+    // عصا التحكم المربعة الشفافة في أسفل اليسار
+    if (contains(joyOuterRect_, px, py)) {
+        if (joyFingerId_ == -1) {
+            joyFingerId_ = fingerId;
+            updateJoystickFromPoint(px, py);
+        }
+        return true;
+    }
+
+    // لمس مباشر على الشاشة لتدوير الكاميرا أو النقر السريع للبناء أو الضغط المطوّل للكسر
+    if (worldFingerId_ == -1) {
+        worldFingerId_ = fingerId;
+        worldStartPx_ = px;
+        worldStartPy_ = py;
+        worldCurPx_ = px;
+        worldCurPy_ = py;
+        worldPrevPx_ = px;
+        worldPrevPy_ = py;
+        worldDownTime_ = elapsedSec_;
+        worldDraggedBeyondThreshold_ = false;
+        worldHoldBreakFired_ = false;
+        holdProgress_ = 0.0f;
+    }
+    return true;
 }
 
 bool HudButtons::onFingerMotion(int64_t fingerId, float normX, float normY, int screenW, int screenH) {
@@ -321,55 +223,142 @@ bool HudButtons::onFingerMotion(int64_t fingerId, float normX, float normY, int 
     const float px = normX * static_cast<float>(screenW_);
     const float py = normY * static_cast<float>(screenH_);
 
-    bool heldByFinger = false;
-    for (auto& b : buttons_) {
-        if (b.activeFingerId == static_cast<int>(fingerId)) {
-            const bool inside = contains(b, px, py);
-            b.held = inside;
-            if (!inside) {
-                b.activeFingerId = -1;
-            } else {
-                heldByFinger = true;
-            }
-        }
+    if (fingerId == joyFingerId_) {
+        updateJoystickFromPoint(px, py);
+        return true;
     }
-    return heldByFinger;
+
+    if (fingerId == worldFingerId_) {
+        worldCurPx_ = px;
+        worldCurPy_ = py;
+
+        float totalDist = std::hypot(px - worldStartPx_, py - worldStartPy_);
+        if (totalDist > DRAG_THRESHOLD_PX) {
+            worldDraggedBeyondThreshold_ = true;
+            holdProgress_ = 0.0f;
+        }
+
+        float stepDx = px - worldPrevPx_;
+        float stepDy = py - worldPrevPy_;
+        worldPrevPx_ = px;
+        worldPrevPy_ = py;
+
+        if (worldDraggedBeyondThreshold_) {
+            pendingLookDx_ += stepDx;
+            pendingLookDy_ += stepDy;
+        }
+        return true;
+    }
+
+    return false;
 }
 
-void HudButtons::onFingerUp(int64_t fingerId) {
-    for (auto& b : buttons_) {
-        if (b.activeFingerId == static_cast<int>(fingerId)) {
-            b.held = false;
-            b.activeFingerId = -1;
-        }
+bool HudButtons::onFingerUp(int64_t fingerId, float normX, float normY, int screenW, int screenH) {
+    layout(screenW, screenH);
+    const float px = normX * static_cast<float>(screenW_);
+    const float py = normY * static_cast<float>(screenH_);
+
+    if (fingerId == joyFingerId_) {
+        resetJoystick();
+        return true;
     }
+
+    if (fingerId == jumpFingerId_) {
+        jumpFingerId_ = -1;
+        jumpHeld_ = false;
+        return true;
+    }
+
+    if (fingerId == worldFingerId_) {
+        float heldSec = std::max(0.0f, elapsedSec_ - worldDownTime_);
+        float dist = std::hypot(px - worldStartPx_, py - worldStartPy_);
+
+        // نقر سريع (< 0.22s) بدون سحب (> 18px) يفعّل وضع البلوكة المختارة
+        if (!worldDraggedBeyondThreshold_ && !worldHoldBreakFired_ &&
+            dist <= DRAG_THRESHOLD_PX && heldSec < TAP_MAX_SEC) {
+            placePressed_ = true;
+        }
+
+        cancelWorldGesture();
+        return true;
+    }
+
+    return false;
 }
 
-TouchHudFrameState HudButtons::consumeFrameState() {
-    TouchHudFrameState out;
-    auto isHeld = [&](const std::string& id) -> bool {
-        for (const auto& b : buttons_) {
-            if (b.id == id) return b.held;
-        }
-        return false;
-    };
+bool HudButtons::handleMouseClick(double px, double py, int screenW, int screenH, bool bagOpen) {
+    layout(screenW, screenH);
+    const float x = static_cast<float>(px);
+    const float y = static_cast<float>(py);
 
-    out.moveForward = isHeld("move_fwd");
-    out.moveBackward = isHeld("move_back");
-    out.moveRight = isHeld("move_right");
-    out.moveLeft = isHeld("move_left");
-    out.jumpHeld = isHeld("jump");
+    if (contains(bagRect_, x, y)) {
+        bagToggled_ = true;
+        return true;
+    }
+    if (!bagOpen && contains(viewRect_, x, y)) {
+        viewToggled_ = true;
+        return true;
+    }
+    if (!bagOpen && contains(pauseRect_, x, y)) {
+        pauseToggled_ = true;
+        return true;
+    }
+    if (!bagOpen && contains(jumpRect_, x, y)) {
+        jumpPressed_ = true;
+        return true;
+    }
+    return false;
+}
 
-    out.breakPressed = pendingBreak_;
-    out.placePressed = pendingPlace_;
-    out.pausePressed = pendingPause_;
-    out.perspectivePressed = pendingPerspective_;
+bool HudButtons::consumeJumpPressed() {
+    if (!jumpPressed_) return false;
+    jumpPressed_ = false;
+    return true;
+}
 
-    pendingBreak_ = false;
-    pendingPlace_ = false;
-    pendingPause_ = false;
-    pendingPerspective_ = false;
-    return out;
+bool HudButtons::consumeBreakPressed() {
+    if (!breakPressed_) return false;
+    breakPressed_ = false;
+    return true;
+}
+
+bool HudButtons::consumePlacePressed() {
+    if (!placePressed_) return false;
+    placePressed_ = false;
+    return true;
+}
+
+bool HudButtons::consumeBagToggled() {
+    if (!bagToggled_) return false;
+    bagToggled_ = false;
+    return true;
+}
+
+bool HudButtons::consumeViewToggled() {
+    if (!viewToggled_) return false;
+    viewToggled_ = false;
+    return true;
+}
+
+bool HudButtons::consumePauseToggled() {
+    if (!pauseToggled_) return false;
+    pauseToggled_ = false;
+    return true;
+}
+
+bool HudButtons::consumeHotbarSelect(int& outSlot) {
+    if (!hasHotbarPulse_) return false;
+    hasHotbarPulse_ = false;
+    outSlot = hotbarPulseSlot_;
+    return true;
+}
+
+bool HudButtons::consumeLookDelta(float& outDx, float& outDy) {
+    outDx = pendingLookDx_;
+    outDy = pendingLookDy_;
+    pendingLookDx_ = 0.0f;
+    pendingLookDy_ = 0.0f;
+    return (std::abs(outDx) > 0.001f || std::abs(outDy) > 0.001f);
 }
 
 void HudButtons::drawQuad(
@@ -395,91 +384,120 @@ void HudButtons::drawQuad(
     glBindVertexArray(0);
 }
 
-void HudButtons::drawPixelGrid(
+void HudButtons::drawHollowRect(
     ShaderProgram& uiShader,
     int screenW,
     int screenH,
-    const HudButtonItem& btnRect,
-    int gridN,
-    float padRatio,
-    const char* const* pattern,
-    const glm::vec4& primaryColor,
-    const glm::vec4& accentColor
+    const RectF& r,
+    const glm::vec4& borderCol,
+    float borderPx
 ) const {
-    const float pad = btnRect.w * padRatio;
-    const float innerSize = std::max(1.0f, btnRect.w - 2.0f * pad);
-    const float cellSize = innerSize / static_cast<float>(gridN);
-    const float startX = btnRect.x + pad;
-    const float startY = btnRect.y + pad;
+    drawQuad(uiShader, screenW, screenH, r.x, r.y, r.w, borderPx, borderCol);
+    drawQuad(uiShader, screenW, screenH, r.x, r.y + r.h - borderPx, r.w, borderPx, borderCol);
+    drawQuad(uiShader, screenW, screenH, r.x, r.y, borderPx, r.h, borderCol);
+    drawQuad(uiShader, screenW, screenH, r.x + r.w - borderPx, r.y, borderPx, r.h, borderCol);
+}
 
-    for (int row = 0; row < gridN; ++row) {
-        const char* line = pattern[row];
-        for (int col = 0; col < gridN; ++col) {
-            const char ch = line[col];
-            if (ch == '.') continue;
+void HudButtons::drawHoldProgressRing(
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    float cx,
+    float cy,
+    float progress
+) const {
+    if (progress <= 0.01f) return;
+    const int segments = 24;
+    const int activeSegs = std::clamp(static_cast<int>(std::ceil(progress * segments)), 1, segments);
+    const float radius = 24.0f;
+    const float pxSz = 4.0f;
 
-            const float px = startX + static_cast<float>(col) * cellSize;
-            const float py = startY + static_cast<float>(row) * cellSize;
-            const glm::vec4 colVec = (ch == 'O') ? accentColor : primaryColor;
-
-            drawQuad(
-                uiShader,
-                screenW,
-                screenH,
-                std::floor(px),
-                std::floor(py),
-                std::ceil(cellSize),
-                std::ceil(cellSize),
-                colVec
-            );
+    for (int i = 0; i < segments; ++i) {
+        float ang = -TWO_PI * 0.25f + (static_cast<float>(i) / static_cast<float>(segments)) * TWO_PI;
+        float x = cx + std::cos(ang) * radius - pxSz * 0.5f;
+        float y = cy + std::sin(ang) * radius - pxSz * 0.5f;
+        if (i < activeSegs) {
+            drawQuad(uiShader, screenW, screenH, x, y, pxSz, pxSz, glm::vec4(1.00f, 0.86f, 0.36f, 0.96f));
+        } else {
+            drawQuad(uiShader, screenW, screenH, x, y, pxSz, pxSz, glm::vec4(1.00f, 1.00f, 1.00f, 0.22f));
         }
     }
 }
 
-void HudButtons::drawGlyphMark(
+void HudButtons::drawJumpIcon(
     ShaderProgram& uiShader,
     int screenW,
     int screenH,
-    const HudButtonItem& b,
-    const glm::vec4& fgColor
+    const RectF& r,
+    const glm::vec4& col
 ) const {
-    if (b.id == "move_fwd") {
-        drawPixelGrid(uiShader, screenW, screenH, b, ICON_N, 0.16f, ARROW_UP_PATTERN, fgColor, fgColor);
-    } else if (b.id == "move_back") {
-        drawPixelGrid(uiShader, screenW, screenH, b, ICON_N, 0.16f, ARROW_DOWN_PATTERN, fgColor, fgColor);
-    } else if (b.id == "move_left") {
-        drawPixelGrid(uiShader, screenW, screenH, b, ICON_N, 0.16f, ARROW_LEFT_PATTERN, fgColor, fgColor);
-    } else if (b.id == "move_right") {
-        drawPixelGrid(uiShader, screenW, screenH, b, ICON_N, 0.16f, ARROW_RIGHT_PATTERN, fgColor, fgColor);
-    } else if (b.id == "jump") {
-        // سهمان صاعدان متتاليان بلون سماوي مشرق
-        const glm::vec4 skyBright(0.28f, 0.88f, 1.00f, 1.00f);
-        const glm::vec4 skyLower(0.14f, 0.72f, 0.96f, 0.96f);
-        drawPixelGrid(uiShader, screenW, screenH, b, ICON_N, 0.16f, JUMP_DOUBLE_UP_PATTERN, skyLower, skyBright);
-    } else if (b.id == "break_block") {
-        // معول بكسلي مائل: مقبض عنبري/خشبي دافئ + رأس كريستالي أزرق فاتح
-        const glm::vec4 amberHandle(0.95f, 0.56f, 0.18f, 1.00f);
-        const glm::vec4 crystalHead(0.36f, 0.86f, 1.00f, 1.00f);
-        drawPixelGrid(uiShader, screenW, screenH, b, ICON_N, 0.15f, PICKAXE_PATTERN, amberHandle, crystalHead);
-    } else if (b.id == "place_block") {
-        // مكعب بكسلي مجسم: أخضر زمردي فاتح + أبيض
-        const glm::vec4 emeraldLight(0.32f, 0.88f, 0.54f, 1.00f);
-        const glm::vec4 crispWhite(0.96f, 0.99f, 1.00f, 1.00f);
-        drawPixelGrid(uiShader, screenW, screenH, b, ICON_N, 0.15f, CUBE_BLOCK_PATTERN, emeraldLight, crispWhite);
-    } else {
-        (void)fgColor;
+    const float cx = r.x + r.w * 0.5f;
+    const float cy = r.y + r.h * 0.5f;
+    const float s = std::min(r.w, r.h) * 0.22f;
+
+    drawQuad(uiShader, screenW, screenH, cx - 3.0f, cy - s * 0.2f, 6.0f, s * 1.2f, col);
+    for (int k = 0; k < 5; ++k) {
+        float t = static_cast<float>(k) / 4.0f;
+        float y = cy - s + t * (s * 0.8f);
+        float span = t * s * 0.85f;
+        drawQuad(uiShader, screenW, screenH, cx - span - 2.0f, y, 4.0f, 4.0f, col);
+        drawQuad(uiShader, screenW, screenH, cx + span - 2.0f, y, 4.0f, 4.0f, col);
     }
+}
+
+void HudButtons::drawBagIcon(
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    const RectF& r,
+    const glm::vec4& col
+) const {
+    const float cx = r.x + r.w * 0.5f;
+    const float cy = r.y + r.h * 0.5f;
+    const float s = std::min(r.w, r.h) * 0.24f;
+    drawHollowRect(uiShader, screenW, screenH, {cx - s, cy - s * 0.5f, s * 2.0f, s * 1.5f}, col, 2.5f);
+    drawHollowRect(uiShader, screenW, screenH, {cx - s * 0.5f, cy - s, s, s * 0.5f}, col, 2.5f);
+}
+
+void HudButtons::drawViewIcon(
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    const RectF& r,
+    const glm::vec4& col
+) const {
+    const float cx = r.x + r.w * 0.5f;
+    const float cy = r.y + r.h * 0.5f;
+    const float s = std::min(r.w, r.h) * 0.24f;
+    drawHollowRect(uiShader, screenW, screenH, {cx - s, cy - s * 0.6f, s * 2.0f, s * 1.2f}, col, 2.0f);
+    drawQuad(uiShader, screenW, screenH, cx - 3.0f, cy - 3.0f, 6.0f, 6.0f, col);
+}
+
+void HudButtons::drawPauseIcon(
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    const RectF& r,
+    const glm::vec4& col
+) const {
+    const float cx = r.x + r.w * 0.5f;
+    const float cy = r.y + r.h * 0.5f;
+    const float s = std::min(r.w, r.h) * 0.24f;
+    drawQuad(uiShader, screenW, screenH, cx - s * 0.65f, cy - s, s * 0.45f, s * 2.0f, col);
+    drawQuad(uiShader, screenW, screenH, cx + s * 0.20f, cy - s, s * 0.45f, s * 2.0f, col);
 }
 
 void HudButtons::render(
     ShaderProgram& uiShader,
     int screenW,
     int screenH,
-    double mouseX,
-    double mouseY,
-    bool insideCube
+    bool bagOpen,
+    bool thirdPerson,
+    int selectedHotbarSlot
 ) const {
-    if (screenW <= 0 || screenH <= 0 || quadVao_ == 0) return;
+    (void)thirdPerson;
+    (void)selectedHotbarSlot;
+    if (!touchActive_ || screenW <= 0 || screenH <= 0 || quadVao_ == 0) return;
 
     GLboolean depthWasEnabled = glIsEnabled(GL_DEPTH_TEST);
     GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);
@@ -490,44 +508,64 @@ void HudButtons::render(
 
     uiShader.use();
 
-    const glm::vec4 bgNormal(0.08f, 0.11f, 0.16f, 0.78f);
-    const glm::vec4 bgActive(0.18f, 0.28f, 0.40f, 0.92f);
-    const glm::vec4 borderNormal(0.68f, 0.76f, 0.88f, 0.75f);
-    const glm::vec4 borderActive(0.95f, 0.97f, 1.00f, 0.95f);
+    const glm::vec4 faintWhiteBorder(1.0f, 1.0f, 1.0f, 0.36f);
+    const glm::vec4 softFill(1.0f, 1.0f, 1.0f, 0.08f);
+    const glm::vec4 thumbFill(1.0f, 1.0f, 1.0f, 0.24f);
+    const glm::vec4 thumbBorder(1.0f, 1.0f, 1.0f, 0.62f);
 
-    const float mx = static_cast<float>(mouseX);
-    const float my = static_cast<float>(mouseY);
+    if (!bagOpen) {
+        // 1. عصا التحكم المربعة الشفافة في أسفل اليسار
+        drawQuad(uiShader, screenW, screenH, joyOuterRect_.x, joyOuterRect_.y, joyOuterRect_.w, joyOuterRect_.h, softFill);
+        drawHollowRect(uiShader, screenW, screenH, joyOuterRect_, faintWhiteBorder, 2.0f);
 
-    for (const auto& b : buttons_) {
-        const bool active = b.held || contains(b, mx, my);
-        const glm::vec4& bg = active ? bgActive : bgNormal;
-        const glm::vec4& br = active ? borderActive : borderNormal;
-        const float borderPx = std::max(2.0f, std::round(b.w * 0.05f));
+        // علامة مركز خفيفة داخل المربع الخارجي
+        float centerX = joyOuterRect_.x + joyOuterRect_.w * 0.5f;
+        float centerY = joyOuterRect_.y + joyOuterRect_.h * 0.5f;
+        drawQuad(uiShader, screenW, screenH, centerX - 3.0f, centerY - 3.0f, 6.0f, 6.0f, glm::vec4(1.0f, 1.0f, 1.0f, 0.20f));
 
-        drawQuad(uiShader, screenW, screenH, b.x, b.y, b.w, b.h, bg);
-        drawQuad(uiShader, screenW, screenH, b.x, b.y, b.w, borderPx, br);
-        drawQuad(uiShader, screenW, screenH, b.x, b.y + b.h - borderPx, b.w, borderPx, br);
-        drawQuad(uiShader, screenW, screenH, b.x, b.y, borderPx, b.h, br);
-        drawQuad(uiShader, screenW, screenH, b.x + b.w - borderPx, b.y, borderPx, b.h, br);
+        // مربع التحكم الأوسط المتحرك مع الإصبع
+        RectF thumbRect{
+            centerX + joyThumbOffsetX_ - joyThumbSize_ * 0.5f,
+            centerY + joyThumbOffsetY_ - joyThumbSize_ * 0.5f,
+            joyThumbSize_,
+            joyThumbSize_
+        };
+        drawQuad(uiShader, screenW, screenH, thumbRect.x, thumbRect.y, thumbRect.w, thumbRect.h, thumbFill);
+        drawHollowRect(uiShader, screenW, screenH, thumbRect, thumbBorder, 2.0f);
 
-        if (b.id == "pause") {
-            drawPixelGrid(
-                uiShader, screenW, screenH, b, ICON_N, 0.18f, GEAR_PATTERN,
-                glm::vec4(0.90f, 0.93f, 0.97f, 1.0f),
-                glm::vec4(0.08f, 0.11f, 0.16f, 0.95f)
-            );
-        } else if (b.id == "perspective") {
-            const glm::vec4 irisCol = insideCube
-                ? glm::vec4(0.16f, 0.86f, 0.96f, 1.0f)
-                : glm::vec4(0.98f, 0.66f, 0.14f, 1.0f);
-            drawPixelGrid(
-                uiShader, screenW, screenH, b, ICON_N, 0.18f, EYE_PATTERN,
-                glm::vec4(0.92f, 0.95f, 0.99f, 1.0f),
-                irisCol
-            );
-        } else {
-            drawGlyphMark(uiShader, screenW, screenH, b, glm::vec4(0.90f, 0.95f, 1.00f, 0.96f));
+        // 2. زر القفز وحده في أسفل اليمين
+        drawQuad(
+            uiShader,
+            screenW,
+            screenH,
+            jumpRect_.x,
+            jumpRect_.y,
+            jumpRect_.w,
+            jumpRect_.h,
+            jumpHeld_ ? glm::vec4(1.0f, 1.0f, 1.0f, 0.22f) : softFill
+        );
+        drawHollowRect(uiShader, screenW, screenH, jumpRect_, jumpHeld_ ? thumbBorder : faintWhiteBorder, 2.0f);
+        drawJumpIcon(uiShader, screenW, screenH, jumpRect_, glm::vec4(1.0f, 1.0f, 1.0f, 0.72f));
+
+        // مؤشر تقدم الضغط المطوّل لكسر البلوكة عند ثبات الإصبع
+        if (worldFingerId_ != -1 && !worldDraggedBeyondThreshold_ && holdProgress_ > 0.02f) {
+            drawHoldProgressRing(uiShader, screenW, screenH, worldCurPx_, worldCurPy_, holdProgress_);
         }
+    }
+
+    // الأزرار العلوية المساعدة
+    drawQuad(uiShader, screenW, screenH, bagRect_.x, bagRect_.y, bagRect_.w, bagRect_.h, softFill);
+    drawHollowRect(uiShader, screenW, screenH, bagRect_, faintWhiteBorder, 2.0f);
+    drawBagIcon(uiShader, screenW, screenH, bagRect_, glm::vec4(1.0f, 1.0f, 1.0f, 0.72f));
+
+    if (!bagOpen) {
+        drawQuad(uiShader, screenW, screenH, viewRect_.x, viewRect_.y, viewRect_.w, viewRect_.h, softFill);
+        drawHollowRect(uiShader, screenW, screenH, viewRect_, faintWhiteBorder, 2.0f);
+        drawViewIcon(uiShader, screenW, screenH, viewRect_, glm::vec4(1.0f, 1.0f, 1.0f, 0.72f));
+
+        drawQuad(uiShader, screenW, screenH, pauseRect_.x, pauseRect_.y, pauseRect_.w, pauseRect_.h, softFill);
+        drawHollowRect(uiShader, screenW, screenH, pauseRect_, faintWhiteBorder, 2.0f);
+        drawPauseIcon(uiShader, screenW, screenH, pauseRect_, glm::vec4(1.0f, 1.0f, 1.0f, 0.72f));
     }
 
     if (!blendWasEnabled) glDisable(GL_BLEND);

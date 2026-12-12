@@ -1,0 +1,269 @@
+#pragma once
+
+#if defined(__ANDROID__) || defined(USE_GLES3)
+    #include <GLES3/gl3.h>
+#else
+    #include <GL/glew.h>
+#endif
+
+#include "shader.hpp"
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+enum class GameState {
+    MainMenu,
+    Playing
+};
+
+struct WorldPreset {
+    std::string name;
+    unsigned int seed = 2026u;
+};
+
+class MainMenu {
+public:
+    enum class Action {
+        None,
+        StartGame,
+        ExitGame
+    };
+
+    enum class Tab {
+        Info = 0,     // معلومات اللعبة — السهم لليمين (0°)
+        Updates = 1,  // التحديثات — السهم للأسفل (+90°)
+        Help = 2,     // المساعدة — السهم لليسار (180°)
+        Worlds = 3    // العوالم — السهم للأعلى (-90°)
+    };
+
+    MainMenu() = default;
+    ~MainMenu();
+
+    MainMenu(const MainMenu&) = delete;
+    MainMenu& operator=(const MainMenu&) = delete;
+
+    bool init();
+    void layout(int screenW, int screenH);
+    void update(float elapsedSec);
+
+    Action handleClick(double px, double py, int screenW, int screenH);
+    bool onFingerDown(int64_t fingerId, float normX, float normY, int screenW, int screenH);
+    bool onFingerUp(int64_t fingerId, float normX, float normY, int screenW, int screenH);
+
+    void render(ShaderProgram& uiShader, int screenW, int screenH, double mouseX, double mouseY) const;
+
+    unsigned int selectedSeed() const { return selectedSeed_; }
+    const std::string& selectedWorldName() const { return selectedWorldName_; }
+    Tab activeTab() const { return activeTab_; }
+
+private:
+    struct RectF {
+        float x = 0.0f;
+        float y = 0.0f;
+        float w = 0.0f;
+        float h = 0.0f;
+    };
+
+    struct Sparkle {
+        float ux;
+        float uy;
+        int size;
+        glm::vec4 color;
+    };
+
+    struct BgStar {
+        float nx;
+        float ny;
+        int size;
+    };
+
+    static constexpr int WATCH_TEX_SIZE = 512;
+    static constexpr int SUBDIAL_TEX_SIZE = 128;
+
+    int screenW_ = 1280;
+    int screenH_ = 720;
+    float elapsedSec_ = 0.0f;
+
+    GLuint quadVao_ = 0;
+    GLuint quadVbo_ = 0;
+    mutable GLuint watchTex_ = 0;
+    mutable GLuint subdialTex_ = 0;
+    mutable Tab cachedTexTab_ = Tab::Info;
+    mutable bool texDirty_ = true;
+
+    Tab activeTab_ = Tab::Info;
+    float pointerRad_ = 0.0f;
+    float targetPointerRad_ = 0.0f;
+
+    std::vector<WorldPreset> worlds_;
+    int selectedIndex_ = 0;
+    int scrollOffset_ = 0;
+    unsigned int selectedSeed_ = 2026u;
+    std::string selectedWorldName_ = "Crescent World";
+    unsigned int nextCustomSeed_ = 7042u;
+    unsigned int customCounter_ = 1u;
+
+    std::vector<Sparkle> sparkles_;
+    std::vector<BgStar> bgStars_;
+
+    // هندسة الساعة الفلكية العملاقة على اليسار
+    float watchCx_ = 0.0f;
+    float watchCy_ = 0.0f;
+    float watchR_ = 0.0f;
+    float dialR_ = 0.0f;
+
+    // هندسة ساعة البوصلة الفرعية الدائرية داخل الميناء
+    float subCx_ = 0.0f;
+    float subCy_ = 0.0f;
+    float subR_ = 0.0f;
+
+    // لوحة اليمين
+    RectF panelRect_{};
+    RectF tabRects_[4]{};
+    RectF exitCornerRect_{};
+
+    // منطقة العوالم (عدد غير محدود مع تمرير أعلى/أسفل + إنشاء + حذف)
+    RectF worldRowRects_[3]{};
+    RectF scrollUpRect_{};
+    RectF scrollDownRect_{};
+    RectF createWorldRect_{};
+    RectF deleteWorldRect_{};
+
+    // زر بدء اللعب الكبير في أسفل اللوحة
+    RectF startBtnRect_{};
+
+    int64_t activeFingerId_ = -1;
+    float fingerDownPx_ = 0.0f;
+    float fingerDownPy_ = 0.0f;
+
+    static bool contains(const RectF& r, float px, float py);
+    static float targetAngleForTab(Tab t);
+    void selectTab(Tab t);
+    void syncSelectedWorld(int idx);
+    void ensureSelectionVisible();
+    void scrollWorlds(int deltaRows);
+    void createNewWorldPreset();
+    void deleteSelectedWorld();
+    Action evaluatePointClick(float px, float py, int screenW, int screenH);
+
+    void rebuildWatchTexture(Tab tab) const;
+    void rebuildSubdialTexture(Tab tab) const;
+
+    void drawQuad(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        float x,
+        float y,
+        float w,
+        float h,
+        const glm::vec4& color
+    ) const;
+
+    void drawTexturedQuad(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        GLuint texId,
+        float x,
+        float y,
+        float w,
+        float h,
+        const glm::vec4& tint
+    ) const;
+
+    void drawFrameBox(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        const RectF& r,
+        const glm::vec4& fillCol,
+        const glm::vec4& borderCol,
+        float borderPx
+    ) const;
+
+    void drawRotatedNeedle(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        float cx,
+        float cy,
+        float angleRad,
+        float length,
+        float tailLen,
+        float halfThick,
+        const glm::vec4& col
+    ) const;
+
+    void drawMinecraftArrow(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        float cx,
+        float cy,
+        float angleRad,
+        float radius,
+        const glm::vec4& fillCol,
+        const glm::vec4& outlineCol
+    ) const;
+
+    void drawSeedBars(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        const RectF& card,
+        unsigned int seed,
+        bool selected
+    ) const;
+
+    void drawTabSymbol(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        const RectF& rect,
+        Tab tab,
+        bool active
+    ) const;
+
+    void drawPlayIcon(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        const RectF& btn,
+        const glm::vec4& col
+    ) const;
+
+    void drawExitDoorIcon(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        const RectF& btn,
+        const glm::vec4& col
+    ) const;
+
+    void drawPlusIcon(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        const RectF& btn,
+        const glm::vec4& col
+    ) const;
+
+    void drawTrashIcon(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        const RectF& btn,
+        const glm::vec4& col
+    ) const;
+
+    void drawChevronIcon(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        const RectF& btn,
+        bool up,
+        const glm::vec4& col
+    ) const;
+};

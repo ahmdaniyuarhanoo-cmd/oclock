@@ -2,7 +2,7 @@
   "website_url": "https://ahmdaniyuarhanoo-cmd.github.io/oclock",
   "game_info": {
     "name": "oclock",
-    "version": "0.1.0-alpha",
+    "version": "0.1.1-alpha",
     "release_date": "2026-12-12",
     "engine": "C++17 / OpenGL 3.3 & GLES 3.0",
     "website_url": "https://ahmdaniyuarhanoo-cmd.github.io/oclock",

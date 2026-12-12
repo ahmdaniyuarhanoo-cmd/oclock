@@ -13,10 +13,11 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtx/rotate_vector.hpp>
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
 #include "hud_buttons.hpp"
 #endif
 #include "inventory.hpp"
+#include "main_menu.hpp"
 #include "pause_menu.hpp"
 #include "renderer_utils.hpp"
 #include "shader.hpp"
@@ -160,11 +161,12 @@ LaunchParams parseCliArgs(int argc, char** argv) {
     return p;
 }
 
-void syncCursorMode(const Inventory& inv, const PauseMenu& pause, bool& hasCursor) {
+void syncCursorMode(GameState gameState, const Inventory& inv, const PauseMenu& pause, bool& hasCursor) {
 #if !defined(__ANDROID__)
-    bool uiActive = inv.isOpen() || pause.isOpen();
+    bool uiActive = (gameState != GameState::Playing) || inv.isOpen() || pause.isOpen();
     SDL_SetRelativeMouseMode(uiActive ? SDL_FALSE : SDL_TRUE);
 #else
+    (void)gameState;
     (void)inv;
     (void)pause;
 #endif
@@ -212,10 +214,15 @@ void applyBlockAction(
 int main(int argc, char** argv) {
     const LaunchParams launch = parseCliArgs(argc, argv);
 
+    // إجبار الاتجاه الأفقي قبل تهيئة الفيديو وإنشاء النافذة
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         std::cerr << "Failed to initialize SDL2: " << SDL_GetError() << "\n";
         return -1;
     }
+
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 
 #if defined(__ANDROID__) || defined(USE_GLES3)
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
@@ -234,13 +241,13 @@ int main(int argc, char** argv) {
     winFlags |= SDL_WINDOW_FULLSCREEN;
 #endif
 
-    const std::string winTitle = "oclock — " + launch.worldName;
+    const std::string winTitle = "oclock - " + launch.worldName;
     SDL_Window* window = SDL_CreateWindow(
         winTitle.c_str(),
         SDL_WINDOWPOS_CENTERED,
         SDL_WINDOWPOS_CENTERED,
-        1080,
-        680,
+        1280,
+        720,
         winFlags
     );
     if (!window) {
@@ -269,7 +276,6 @@ int main(int argc, char** argv) {
         SDL_Quit();
         return -1;
     }
-    SDL_SetRelativeMouseMode(SDL_TRUE);
 #endif
 
     glEnable(GL_DEPTH_TEST);
@@ -288,7 +294,8 @@ int main(int argc, char** argv) {
         return -1;
     }
 
-    World world(launch.seed);
+    unsigned int activeSeed = launch.seed;
+    World world(activeSeed);
     world.initTextures();
 
     Sky sky;
@@ -305,9 +312,21 @@ int main(int argc, char** argv) {
     PauseMenu pauseMenu;
     pauseMenu.init();
 
-#if defined(__ANDROID__)
+    MainMenu mainMenu;
+    mainMenu.init();
+
+#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
     HudButtons hudButtons;
     hudButtons.init();
+#endif
+
+    // قراءة الأبعاد الحقيقية للنافذة وتمريرها فوراً إلى hudButtons وmainMenu بعد إنشاء السياق
+    int initW = 1280, initH = 720;
+    SDL_GL_GetDrawableSize(window, &initW, &initH);
+    if (initH == 0) initH = 1;
+    mainMenu.layout(initW, initH);
+#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
+    hudButtons.layout(initW, initH);
 #endif
 
     BlockHighlightBox highlightBox;
@@ -336,15 +355,41 @@ int main(int argc, char** argv) {
     bool terrainDirty = true;
     glm::ivec3 lastChunkCenter(999999);
 
-    double curX = 540.0, curY = 340.0;
+    GameState gameState = GameState::MainMenu;
+    double curX = static_cast<double>(initW) * 0.5;
+    double curY = static_cast<double>(initH) * 0.5;
     bool hasCursor = false;
     bool running = true;
+
+    syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
+
+    auto startWorldWithSeed = [&](unsigned int chosenSeed) {
+        activeSeed = chosenSeed;
+        world = World(activeSeed);
+        world.initTextures();
+        sky.init(world);
+        world.buildCharacterMesh(charMesh, 1.2f);
+
+        int gy = world.terrainSurfaceY(0, 0);
+        playerPos = glm::vec3(0.0f, (gy + 0.5f) * CELL_SIZE + 0.65f, 0.0f);
+        playerVel = glm::vec3(0.0f, 0.0f, 0.0f);
+        camForward = glm::vec3(0.0f, 0.0f, -1.0f);
+        lookPitch = 0.05f;
+        lastChunkCenter = glm::ivec3(999999);
+        terrainDirty = true;
+        gameState = GameState::Playing;
+        syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
+    };
 
 #if defined(__ANDROID__)
     bool touchCamActive = false;
     SDL_FingerID touchCamFinger = 0;
     float lastFingerNormX = 0.0f;
     float lastFingerNormY = 0.0f;
+    bool menuTouchDown = false;
+    SDL_FingerID menuTouchFinger = 0;
+    float menuTouchDownNormX = 0.0f;
+    float menuTouchDownNormY = 0.0f;
 #endif
 
     Uint64 lastCounter = SDL_GetPerformanceCounter();
@@ -358,9 +403,13 @@ int main(int argc, char** argv) {
         dt = std::clamp(dt, 0.0f, 0.05f);
         const float nowTime = static_cast<float>(static_cast<double>(nowCounter - startCounter) / freq);
 
-        int winW = 1080, winH = 680;
+        int winW = 1280, winH = 720;
         SDL_GL_GetDrawableSize(window, &winW, &winH);
         if (winH == 0) winH = 1;
+        mainMenu.layout(winW, winH);
+#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
+        hudButtons.layout(winW, winH);
+#endif
 
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -373,7 +422,9 @@ int main(int argc, char** argv) {
                     if (ev.window.event == SDL_WINDOWEVENT_RESIZED ||
                         ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
                         SDL_GL_GetDrawableSize(window, &winW, &winH);
-#if defined(__ANDROID__)
+                        if (winH == 0) winH = 1;
+                        mainMenu.layout(winW, winH);
+#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
                         hudButtons.layout(winW, winH);
 #endif
                     }
@@ -383,17 +434,26 @@ int main(int argc, char** argv) {
                 case SDL_KEYDOWN:
                     if (ev.key.repeat == 0) {
                         SDL_Scancode sc = ev.key.keysym.scancode;
+                        if (gameState == GameState::MainMenu) {
+                            if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_SPACE) {
+                                startWorldWithSeed(mainMenu.selectedSeed());
+                            } else if (sc == SDL_SCANCODE_ESCAPE) {
+                                running = false;
+                            }
+                            break;
+                        }
+
                         if (sc == SDL_SCANCODE_ESCAPE) {
                             if (inventory.isOpen()) {
                                 inventory.setOpen(false);
-                                syncCursorMode(inventory, pauseMenu, hasCursor);
+                                syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
                             } else {
                                 pauseMenu.toggle();
-                                syncCursorMode(inventory, pauseMenu, hasCursor);
+                                syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
                             }
                         } else if (sc == SDL_SCANCODE_E && !pauseMenu.isOpen()) {
                             inventory.toggleOpen();
-                            syncCursorMode(inventory, pauseMenu, hasCursor);
+                            syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
                         } else if (sc == SDL_SCANCODE_F1 && !(inventory.isOpen() || pauseMenu.isOpen())) {
                             insideCube = !insideCube;
                         } else if (!(inventory.isOpen() || pauseMenu.isOpen())) {
@@ -407,7 +467,7 @@ int main(int argc, char** argv) {
                     break;
 
                 case SDL_MOUSEWHEEL:
-                    if (!inventory.isOpen() && !pauseMenu.isOpen()) {
+                    if (gameState == GameState::Playing && !inventory.isOpen() && !pauseMenu.isOpen()) {
                         int delta = (ev.wheel.y > 0) ? 1 : ((ev.wheel.y < 0) ? -1 : 0);
                         inventory.scrollHotbar(delta);
                     }
@@ -420,7 +480,7 @@ int main(int argc, char** argv) {
                         hasCursor = true;
                         break;
                     }
-                    if (!inventory.isOpen() && !pauseMenu.isOpen()) {
+                    if (gameState == GameState::Playing && !inventory.isOpen() && !pauseMenu.isOpen()) {
                         const float sens = 0.003f;
                         float dx = static_cast<float>(ev.motion.xrel);
                         float dy = static_cast<float>(ev.motion.yrel);
@@ -435,13 +495,25 @@ int main(int argc, char** argv) {
                     curY = static_cast<double>(ev.button.y);
                     bool pressed = (ev.type == SDL_MOUSEBUTTONDOWN);
 
+                    if (gameState == GameState::MainMenu) {
+                        if (ev.button.button == SDL_BUTTON_LEFT && pressed) {
+                            MainMenu::Action act = mainMenu.handleClick(curX, curY, winW, winH);
+                            if (act == MainMenu::Action::StartGame) {
+                                startWorldWithSeed(mainMenu.selectedSeed());
+                            } else if (act == MainMenu::Action::ExitGame) {
+                                running = false;
+                            }
+                        }
+                        break;
+                    }
+
 #if defined(ENABLE_TOUCH_UI)
                     if (ev.button.button == SDL_BUTTON_LEFT && pressed) {
                         HudButtons::ClickedButton clicked = hudButtons.handleClick(curX, curY, winW, winH);
                         if (clicked == HudButtons::ClickedButton::Pause) {
                             if (inventory.isOpen()) inventory.setOpen(false);
                             pauseMenu.toggle();
-                            syncCursorMode(inventory, pauseMenu, hasCursor);
+                            syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
                             break;
                         }
                         if (clicked == HudButtons::ClickedButton::Perspective) {
@@ -455,7 +527,7 @@ int main(int argc, char** argv) {
                             PauseMenu::Action act = pauseMenu.handleClick(curX, curY, winW, winH);
                             if (act == PauseMenu::Action::Resume) {
                                 pauseMenu.setOpen(false);
-                                syncCursorMode(inventory, pauseMenu, hasCursor);
+                                syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
                             } else if (act == PauseMenu::Action::Exit) {
                                 running = false;
                             }
@@ -481,8 +553,24 @@ int main(int argc, char** argv) {
                 }
 #endif
 
+// استبدل كتلة #if defined(__ANDROID__) داخل حلقة SDL_PollEvent في main.cpp بالتالي:
 #if defined(__ANDROID__)
                 case SDL_FINGERDOWN: {
+                    const float px = ev.tfinger.x * static_cast<float>(winW);
+                    const float py = ev.tfinger.y * static_cast<float>(winH);
+                    curX = static_cast<double>(px);
+                    curY = static_cast<double>(py);
+
+                    if (gameState == GameState::MainMenu) {
+                        mainMenu.onFingerDown(ev.tfinger.fingerId, ev.tfinger.x, ev.tfinger.y, winW, winH);
+                        break;
+                    }
+
+                    if (pauseMenu.isOpen()) {
+                        pauseMenu.handleClick(px, py, winW, winH);
+                        break;
+                    }
+
                     const bool onBtn = hudButtons.onFingerDown(
                         ev.tfinger.fingerId,
                         ev.tfinger.x,
@@ -490,8 +578,6 @@ int main(int argc, char** argv) {
                         winW,
                         winH
                     );
-                    curX = static_cast<double>(ev.tfinger.x * static_cast<float>(winW));
-                    curY = static_cast<double>(ev.tfinger.y * static_cast<float>(winH));
                     if (!onBtn && !touchCamActive) {
                         touchCamActive = true;
                         touchCamFinger = ev.tfinger.fingerId;
@@ -502,6 +588,7 @@ int main(int argc, char** argv) {
                 }
 
                 case SDL_FINGERMOTION: {
+                    if (gameState != GameState::Playing || pauseMenu.isOpen()) break;
                     const bool onBtn = hudButtons.onFingerMotion(
                         ev.tfinger.fingerId,
                         ev.tfinger.x,
@@ -515,7 +602,7 @@ int main(int argc, char** argv) {
                         lastFingerNormX = ev.tfinger.x;
                         lastFingerNormY = ev.tfinger.y;
 
-                        if (!inventory.isOpen() && !pauseMenu.isOpen()) {
+                        if (!inventory.isOpen()) {
                             const float sens = 0.0042f;
                             camForward = glm::normalize(glm::rotate(camForward, -dx * sens, glm::vec3(0, 1, 0)));
                             lookPitch = glm::clamp(lookPitch + dy * sens, -1.56f, 1.56f);
@@ -524,17 +611,60 @@ int main(int argc, char** argv) {
                     break;
                 }
 
-                case SDL_FINGERUP:
+                case SDL_FINGERUP: {
+                    const float px = ev.tfinger.x * static_cast<float>(winW);
+                    const float py = ev.tfinger.y * static_cast<float>(winH);
+                    curX = static_cast<double>(px);
+                    curY = static_cast<double>(py);
+
+                    if (gameState == GameState::MainMenu) {
+                        if (mainMenu.onFingerUp(ev.tfinger.fingerId, ev.tfinger.x, ev.tfinger.y, winW, winH)) {
+                            MainMenu::Action act = mainMenu.handleClick(px, py, winW, winH);
+                            if (act == MainMenu::Action::StartGame) {
+                                startWorldWithSeed(mainMenu.selectedSeed());
+                            } else if (act == MainMenu::Action::ExitGame) {
+                                running = false;
+                            }
+                        }
+                        break;
+                    }
+
+                    if (pauseMenu.isOpen()) {
+                        PauseMenu::Action act = pauseMenu.handleClick(px, py, winW, winH);
+                        if (act == PauseMenu::Action::Resume) {
+                            pauseMenu.setOpen(false);
+                            syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
+                        } else if (act == PauseMenu::Action::Exit) {
+                            pauseMenu.setOpen(false);
+                            inventory.setOpen(false);
+                            gameState = GameState::MainMenu;
+                            syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
+                        }
+                        break;
+                    }
+
                     hudButtons.onFingerUp(ev.tfinger.fingerId);
                     if (touchCamActive && ev.tfinger.fingerId == touchCamFinger) {
                         touchCamActive = false;
                     }
                     break;
+                }
 #endif
 
                 default:
                     break;
             }
+        }
+
+        glViewport(0, 0, winW, winH);
+        glClearColor(HORIZON_COLOR.r, HORIZON_COLOR.g, HORIZON_COLOR.b, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+         if (gameState == GameState::MainMenu) {
+            mainMenu.update(nowTime);
+            mainMenu.render(uiShader, winW, winH, curX, curY);
+            SDL_GL_SwapWindow(window);
+            continue;
         }
 
         bool uiLocked = inventory.isOpen() || pauseMenu.isOpen();
@@ -553,7 +683,7 @@ int main(int argc, char** argv) {
         }
 #endif
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
         TouchHudFrameState touchFrame = hudButtons.consumeFrameState();
         if (!uiLocked) {
             if (touchFrame.moveForward)  wishDir += camForward;
@@ -574,7 +704,7 @@ int main(int argc, char** argv) {
         if (touchFrame.pausePressed) {
             if (inventory.isOpen()) inventory.setOpen(false);
             pauseMenu.toggle();
-            syncCursorMode(inventory, pauseMenu, hasCursor);
+            syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
         }
 #endif
 
@@ -610,10 +740,6 @@ int main(int argc, char** argv) {
             lastChunkCenter = curCell;
             terrainDirty = false;
         }
-
-        glViewport(0, 0, winW, winH);
-        glClearColor(HORIZON_COLOR.r, HORIZON_COLOR.g, HORIZON_COLOR.b, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         glm::mat4 proj = glm::perspective(glm::radians(60.0f), static_cast<float>(winW) / winH, 0.1f, VIEW_DISTANCE * 4.0f);
         aimDir = glm::normalize(camForward * std::cos(lookPitch) - glm::vec3(0, 1, 0) * std::sin(lookPitch));
@@ -690,7 +816,7 @@ int main(int argc, char** argv) {
         }
 
         inventory.render(uiShader, world.atlasTexture(), winW, winH, curX, curY, insideCube);
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(ENABLE_TOUCH_UI)
         hudButtons.render(uiShader, winW, winH, curX, curY, insideCube);
 #endif
         pauseMenu.render(uiShader, winW, winH, curX, curY);

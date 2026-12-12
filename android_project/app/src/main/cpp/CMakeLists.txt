@@ -37,6 +37,7 @@ endforeach()
 
 set(ENGINE_SOURCES
     "${ENGINE_CPP_DIR}/main.cpp"
+    "${ENGINE_CPP_DIR}/main_menu.cpp"
     "${ENGINE_CPP_DIR}/world.cpp"
     "${ENGINE_CPP_DIR}/shader.cpp"
     "${ENGINE_CPP_DIR}/sky.cpp"

@@ -31,10 +31,10 @@ public:
     };
 
     enum class Tab {
-        Info = 0,     // معلومات اللعبة — السهم لليمين (0°)
-        Updates = 1,  // التحديثات — السهم للأسفل (+90°)
-        Help = 2,     // المساعدة — السهم لليسار (180°)
-        Worlds = 3    // العوالم — السهم للأعلى (-90°)
+        Info = 0,     // INFO — السهم لليمين (0°)
+        Updates = 1,  // NEWS — السهم للأسفل (+90°)
+        Help = 2,     // HELP — السهم لليسار (180°)
+        Worlds = 3    // MAPS — السهم للأعلى (-90°)
     };
 
     MainMenu() = default;
@@ -47,7 +47,10 @@ public:
     void layout(int screenW, int screenH);
     void update(float elapsedSec);
 
-    // تعيد Action::StartGame فقط بعد انتهاء مشهد التوهج (0.9s)
+    // تعيد true مرة واحدة فقط عند انتهاء مشهد التوهج (0.9 ثانية)
+    bool consumeLaunchReady();
+    bool isLaunchSequenceActive() const { return launchActive_; }
+
     Action handleClick(double px, double py, int screenW, int screenH);
     bool onFingerDown(int64_t fingerId, float normX, float normY, int screenW, int screenH);
     bool onFingerUp(int64_t fingerId, float normX, float normY, int screenW, int screenH);
@@ -63,7 +66,6 @@ public:
     unsigned int selectedSeed() const { return selectedSeed_; }
     const std::string& selectedWorldName() const { return selectedWorldName_; }
     Tab activeTab() const { return activeTab_; }
-    bool isLaunchSequenceActive() const { return launchActive_; }
 
 private:
     struct RectF {
@@ -108,13 +110,13 @@ private:
 
     // حالة فتح وطيّ لوحة PANEL في منتصف اليمين
     bool panelExpanded_ = false;
-    float panelExpandAnim_ = 0.0f; // 0.0 = زر PANEL مطوي، 1.0 = لوحة مفتوحة بالكامل
+    float panelExpandAnim_ = 0.0f;
 
-    // حالة مشهد التوهج عند بدء اللعب (0.9s)
+    // حالة مشهد التوهج عند بدء اللعب (0.9 ثانية)
     bool launchActive_ = false;
     float launchTimer_ = 0.0f;
     float launchGlow_ = 0.0f;
-    bool launchReadyToEnter_ = false;
+    bool launchReadyFlag_ = false;
 
     std::vector<WorldPreset> worlds_;
     int selectedIndex_ = 0;
@@ -152,7 +154,7 @@ private:
     RectF exitCornerRect_{};
     RectF contentBoxRect_{};
 
-    // عناصر تبويب العوالم (Worlds)
+    // عناصر تبويب العوالم (MAPS / WORLDS)
     RectF nameInputRect_{};
     RectF renameBtnRect_{};
     RectF createWorldRect_{};

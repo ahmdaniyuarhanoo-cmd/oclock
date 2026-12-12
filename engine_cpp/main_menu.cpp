@@ -118,6 +118,7 @@ std::string sanitizeWorldName(const std::string& raw) {
     return out;
 }
 
+// لوحات ألوان ثابتة لكل تبويب بدون تقلب عشوائي
 struct DialPalette {
     glm::vec3 center;
     glm::vec3 mid;
@@ -130,24 +131,24 @@ DialPalette paletteForTab(MainMenu::Tab tab) {
     switch (tab) {
         case MainMenu::Tab::Updates:
             return {
-                glm::vec3(1.00f, 0.96f, 0.72f), // ذهبي مشرق
-                glm::vec3(0.32f, 0.72f, 0.98f), // أزرق سماوي حيوي
-                glm::vec3(0.11f, 0.25f, 0.62f), // أزرق ملكي عميق
+                glm::vec3(1.00f, 0.96f, 0.72f),
+                glm::vec3(0.32f, 0.72f, 0.98f),
+                glm::vec3(0.11f, 0.25f, 0.62f),
                 glm::vec3(0.75f, 0.95f, 1.00f),
                 glm::vec3(0.20f, 0.95f, 0.88f)
             };
         case MainMenu::Tab::Help:
             return {
-                glm::vec3(0.78f, 1.00f, 0.74f), // أخضر زمردي مضيء
-                glm::vec3(0.14f, 0.78f, 0.56f), // فيروزي أخضر غني
+                glm::vec3(0.78f, 1.00f, 0.74f),
+                glm::vec3(0.14f, 0.78f, 0.56f),
                 glm::vec3(0.05f, 0.28f, 0.26f),
                 glm::vec3(0.72f, 1.00f, 0.88f),
                 glm::vec3(0.22f, 0.96f, 0.85f)
             };
         case MainMenu::Tab::Worlds:
             return {
-                glm::vec3(0.98f, 0.78f, 0.34f), // ذهبي دافئ
-                glm::vec3(0.36f, 0.22f, 0.78f), // بنفسجي نيلي مشرق
+                glm::vec3(0.98f, 0.78f, 0.34f),
+                glm::vec3(0.36f, 0.22f, 0.78f),
                 glm::vec3(0.12f, 0.18f, 0.44f),
                 glm::vec3(0.68f, 0.86f, 1.00f),
                 glm::vec3(0.22f, 0.95f, 0.88f)
@@ -155,11 +156,11 @@ DialPalette paletteForTab(MainMenu::Tab tab) {
         case MainMenu::Tab::Info:
         default:
             return {
-                glm::vec3(1.00f, 0.86f, 0.44f), // قلب ذهبي متوهج
-                glm::vec3(0.68f, 0.28f, 0.98f), // بنفسجي حيوي مشرق
-                glm::vec3(0.20f, 0.24f, 0.66f), // أزرق نيلي غني
+                glm::vec3(1.00f, 0.86f, 0.44f),
+                glm::vec3(0.68f, 0.28f, 0.98f),
+                glm::vec3(0.20f, 0.24f, 0.66f),
                 glm::vec3(0.92f, 0.74f, 1.00f),
-                glm::vec3(0.20f, 0.96f, 0.88f)  // نقوش فيروزية حادة
+                glm::vec3(0.20f, 0.96f, 0.88f)
             };
     }
 }
@@ -291,7 +292,7 @@ bool MainMenu::init() {
     launchActive_ = false;
     launchTimer_ = 0.0f;
     launchGlow_ = 0.0f;
-    launchReadyToEnter_ = false;
+    launchReadyFlag_ = false;
 
     activeTab_ = Tab::Info;
     targetPointerRad_ = targetAngleForTab(activeTab_);
@@ -325,8 +326,19 @@ void MainMenu::beginLaunchSequence() {
         launchActive_ = true;
         launchTimer_ = 0.0f;
         launchGlow_ = 0.0f;
-        launchReadyToEnter_ = false;
+        launchReadyFlag_ = false;
     }
+}
+
+bool MainMenu::consumeLaunchReady() {
+    if (launchReadyFlag_) {
+        launchReadyFlag_ = false;
+        launchActive_ = false;
+        launchTimer_ = 0.0f;
+        launchGlow_ = 0.0f;
+        return true;
+    }
+    return false;
 }
 
 void MainMenu::setEditingName(bool enable) {
@@ -374,11 +386,10 @@ void MainMenu::selectTab(Tab t) {
 }
 
 void MainMenu::update(float elapsedSec) {
-    float dt = 0.0f;
-    if (hasLastElapsed_ && elapsedSec >= elapsedSec_) {
-        dt = std::min(0.1f, elapsedSec - elapsedSec_);
-    } else if (!hasLastElapsed_) {
-        dt = 0.016f;
+    float dt = 0.016f;
+    if (hasLastElapsed_) {
+        dt = std::clamp(elapsedSec - elapsedSec_, 0.0f, 0.1f);
+    } else {
         hasLastElapsed_ = true;
     }
     elapsedSec_ = elapsedSec;
@@ -391,7 +402,7 @@ void MainMenu::update(float elapsedSec) {
         panelExpandAnim_ = targetExpand;
     }
 
-    // دوران سهم ماين كرافت بنعومة نحو التبويب المختار
+    // دوران سهم ماين كرافت بنعومة نحو التبويب المختار فقط
     const float ptrAlpha = 1.0f - std::exp(-8.5f * dt);
     pointerRad_ += shortestAngleDiff(targetPointerRad_, pointerRad_) * ptrAlpha;
 
@@ -401,7 +412,7 @@ void MainMenu::update(float elapsedSec) {
         float progress = std::clamp(launchTimer_ / LAUNCH_GLOW_DURATION, 0.0f, 1.0f);
         launchGlow_ = smoothstep01(progress);
         if (launchTimer_ >= LAUNCH_GLOW_DURATION) {
-            launchReadyToEnter_ = true;
+            launchReadyFlag_ = true;
         }
     }
 }
@@ -497,7 +508,7 @@ void MainMenu::layout(int screenW, int screenH) {
     const float fw = static_cast<float>(screenW_);
     const float fh = static_cast<float>(screenH_);
 
-    // 1. قوس الساعة العملاق على يسار الشاشة كـ هلال ذهبي فلكي
+    // 1. قوس الساعة العملاق على يسار الشاشة
     const float refH = std::min(fh, fw * 0.5625f);
     watchR_ = refH * 0.78f;
     watchCx_ = fw * 0.14f;
@@ -533,13 +544,13 @@ void MainMenu::layout(int screenW, int screenH) {
     const float innerX = panelX + pad;
     const float innerW = std::max(180.0f, panelW - pad * 2.0f);
 
-    // أزرار الزاوية العلوية اليمنى: طيّ اللوحة (—) وخروج (باب)
+    // أزرار الزاوية العلوية اليمنى: طيّ اللوحة (-) وخروج (باب)
     const float topBtnSz = std::clamp(panelH * 0.10f, 32.0f, 40.0f);
     const float topGap = 6.0f;
     exitCornerRect_ = {panelX + panelW - topBtnSz - 8.0f, panelY + 8.0f, topBtnSz, topBtnSz};
     collapseBtnRect_ = {exitCornerRect_.x - topBtnSz - topGap, panelY + 8.0f, topBtnSz, topBtnSz};
 
-    // أزرار التبويبات الأربعة (INFO, UPDATES, HELP, WORLDS) في الأعلى
+    // أزرار التبويبات الأربعة (INFO, NEWS, HELP, MAPS) في الأعلى
     const float tabGap = 6.0f;
     const float tabsRowW = std::max(130.0f, collapseBtnRect_.x - innerX - 8.0f);
     const float tabW = std::max(30.0f, (tabsRowW - tabGap * 3.0f) / 4.0f);
@@ -603,18 +614,12 @@ bool MainMenu::contains(const RectF& r, float px, float py) {
 MainMenu::Action MainMenu::evaluatePointClick(float px, float py, int screenW, int screenH) {
     layout(screenW, screenH);
 
+    // تجاهل النقرات أثناء تشغيل مشهد التوهج (0.9s)
     if (launchActive_) {
-        return launchReadyToEnter_ ? Action::StartGame : Action::None;
-    }
-
-    // النقر داخل الميناء يبدّل التبويبات بسلاسة
-    if (std::hypot(px - watchCx_, py - watchCy_) <= dialR_ * 0.88f) {
-        int nextIdx = (static_cast<int>(activeTab_) + 1) % 4;
-        selectTab(static_cast<Tab>(nextIdx));
         return Action::None;
     }
 
-    // إذا كانت اللوحة مطوية، النقر على زر PANEL يفتحها بحركة توسّع ناعمة
+    // إيقاف التبديل العشوائي السريع داخل الميناء: يعتمد التبديل على أزرار التبويبات المباشرة فقط
     if (!panelExpanded_) {
         if (contains(collapsedPanelBtnRect_, px, py)) {
             setPanelExpanded(true);
@@ -622,7 +627,6 @@ MainMenu::Action MainMenu::evaluatePointClick(float px, float py, int screenW, i
         return Action::None;
     }
 
-    // اللوحة مفتوحة: أزرار الطيّ والخروج والتبويبات
     if (contains(collapseBtnRect_, px, py)) {
         setPanelExpanded(false);
         return Action::None;
@@ -722,7 +726,8 @@ bool MainMenu::onFingerUp(int64_t fingerId, float normX, float normY, int screen
         const float dist = std::hypot(px - fingerDownPx_, py - fingerDownPy_);
         activeFingerId_ = -1;
         if (dist <= 28.0f) {
-            return evaluatePointClick(px, py, screenW, screenH) != Action::None;
+            Action act = evaluatePointClick(px, py, screenW, screenH);
+            return act == Action::ExitGame || act == Action::StartGame;
         }
     }
     return false;
@@ -816,7 +821,6 @@ void MainMenu::rebuildWatchTexture(Tab tab) const {
     const glm::vec3 goldMid(0.86f, 0.60f, 0.16f);
     const glm::vec3 bronzeDk(0.42f, 0.24f, 0.07f);
 
-    // 8 أهلة ذهبية متوازنة كل 45 درجة + نجمة ثمانية حمراء ياقوتية في قلب كل هلال
     struct CrescentItem { float x, y, r, ang; };
     CrescentItem crescents[8];
     const float cresRingR = (bezelInnerR + bezelOuterR) * 0.5f;
@@ -868,21 +872,18 @@ void MainMenu::rebuildWatchTexture(Tab tab) const {
                 rgb = lerpRgb(bronzeDk, goldMid, 0.35f + 0.65f * sheen);
                 rgb = lerpRgb(rgb, goldBright, polish * 0.78f);
 
-                // نقوش فيروزية حادة على الإطار الذهبي
                 float scroll = 0.55f * std::sin(ang * 24.0f + normR * 5.0f) +
                                0.45f * std::cos(ang * 12.0f - normR * 7.0f);
                 if (normR > 0.16f && normR < 0.84f && scroll > 0.25f) {
                     rgb = lerpRgb(rgb, pal.ornament, 0.85f);
                 }
 
-                // حدود تحديد داكنة وحواف ذهبية لامعة
                 if (std::abs(r - bezelOuterR) < 1.1f || std::abs(r - bezelInnerR) < 1.1f) {
                     rgb = inkOutline;
                 } else if (std::abs(r - (bezelOuterR - 1.8f)) < 1.0f || std::abs(r - (bezelInnerR + 1.8f)) < 1.0f) {
                     rgb = goldHi;
                 }
 
-                // الأهلة الثمانية والنجوم الياقوتية الحمراء المتوهجة
                 for (int k = 0; k < 8; ++k) {
                     const CrescentItem& c = crescents[k];
                     float dOut = std::hypot(px - c.x, py - c.y);
@@ -1088,11 +1089,8 @@ void MainMenu::drawFrameBox(
     float borderPx
 ) const {
     if (r.w <= 2.0f || r.h <= 2.0f) return;
-    // حد خارجي بكسلي داكن لزيادة الحدة والتباين
     drawQuad(uiShader, screenW, screenH, r.x - 1.5f, r.y - 1.5f, r.w + 3.0f, r.h + 3.0f, outlineCol);
-    // تعبئة داخلية غنية
     drawQuad(uiShader, screenW, screenH, r.x, r.y, r.w, r.h, fillCol);
-    // إطار مضيء واضح
     drawQuad(uiShader, screenW, screenH, r.x, r.y, r.w, borderPx, borderCol);
     drawQuad(uiShader, screenW, screenH, r.x, r.y + r.h - borderPx, r.w, borderPx, borderCol);
     drawQuad(uiShader, screenW, screenH, r.x, r.y, borderPx, r.h, borderCol);
@@ -1351,7 +1349,6 @@ void MainMenu::drawStarPortalBadge(
     const float r = size * 0.5f;
     const float arm = std::max(3.0f, size * 0.16f);
     const float core = std::max(4.0f, size * 0.34f);
-    // بوابة نجمية بكسلية مضيئة
     drawQuad(uiShader, screenW, screenH, cx - r, cy - r, size, size, ringCol);
     drawQuad(uiShader, screenW, screenH, cx - r + 2.5f, cy - r + 2.5f, size - 5.0f, size - 5.0f, glm::vec4(0.14f, 0.10f, 0.28f, 1.0f));
     drawQuad(uiShader, screenW, screenH, cx - arm * 0.5f, cy - r + 3.0f, arm, size - 6.0f, starCol);
@@ -1438,7 +1435,6 @@ void MainMenu::renderExpandedPanel(
 
     if (t < 0.72f) return;
 
-    // أزرار التبويبات الأربعة (INFO, NEWS, HELP, MAPS)
     for (int i = 0; i < 4; ++i) {
         bool isAct = (static_cast<int>(activeTab_) == i);
         bool isHov = contains(tabRects_[i], mx, my);
@@ -1455,7 +1451,6 @@ void MainMenu::renderExpandedPanel(
         drawTabSymbol(uiShader, screenW, screenH, tabRects_[i], static_cast<Tab>(i), isAct);
     }
 
-    // زر طيّ اللوحة (—) لإعادتها إلى زر PANEL
     bool colHov = contains(collapseBtnRect_, mx, my);
     drawFrameBox(
         uiShader,
@@ -1469,7 +1464,6 @@ void MainMenu::renderExpandedPanel(
     );
     drawCenteredText5x7(uiShader, screenW, screenH, "-", collapseBtnRect_, 16.0f, glm::vec4(1.00f, 0.94f, 0.72f, 1.00f));
 
-    // زر خروج صغير أنيق في الزاوية العلوية اليمنى
     bool exitHov = contains(exitCornerRect_, mx, my);
     drawFrameBox(
         uiShader,
@@ -1483,10 +1477,8 @@ void MainMenu::renderExpandedPanel(
     );
     drawExitDoorIcon(uiShader, screenW, screenH, exitCornerRect_, glm::vec4(1.00f, 0.96f, 0.96f, 1.00f));
 
-    // محتوى التبويب النشط
     renderActiveTabContent(uiShader, screenW, screenH, mx, my);
 
-    // زر بدء اللعب الكبير في أسفل اللوحة
     bool startHov = contains(startBtnRect_, mx, my);
     drawFrameBox(
         uiShader,
@@ -1535,7 +1527,6 @@ void MainMenu::renderActiveTabContent(
     const float by = contentBoxRect_.y + 9.0f;
     const float bw = std::max(80.0f, contentBoxRect_.w - 20.0f);
 
-    // حجم خط مضاعف ومقروء بوضوح (18 للعناوين و 14 للنصوص)
     const float titleSz = 18.0f;
     const float bodySz = 14.0f;
     const float titleH = std::max(14.0f, std::floor(titleSz / 7.0f) * 7.0f);
@@ -1575,7 +1566,6 @@ void MainMenu::renderActiveTabContent(
         y += bodyH + 5.0f;
         drawText5x7(uiShader, screenW, screenH, "TOUCH: DRAG & HUD", bx, y, bodySz, brightText, bw, 1.5f);
     } else {
-        // تبويب العوالم (WORLDS): خانة الاسم + RENAME + أدوات + قائمة العوالم بأسمائها وبذورها
         bool inputHov = contains(nameInputRect_, mx, my);
         drawFrameBox(
             uiShader,
@@ -1614,7 +1604,6 @@ void MainMenu::renderActiveTabContent(
         );
         drawCenteredText5x7(uiShader, screenW, screenH, "RENAME", renameBtnRect_, 14.0f, brightText);
 
-        // أزرار + ، حذف ، تمرير أعلى/أسفل
         drawFrameBox(
             uiShader,
             screenW,
@@ -1663,7 +1652,6 @@ void MainMenu::renderActiveTabContent(
         );
         drawChevronIcon(uiShader, screenW, screenH, scrollDownRect_, false, brightText);
 
-        // صفوف العوالم بأسمائها وأرقام بذورها
         const int n = static_cast<int>(worlds_.size());
         for (int r = 0; r < 3; ++r) {
             int idx = scrollOffset_ + r;
@@ -1724,6 +1712,7 @@ void MainMenu::render(
 ) const {
     if (screenW <= 0 || screenH <= 0 || quadVao_ == 0) return;
 
+    // ألوان التبويب مثبتة ولا تتغير إلا عند اختيار تبويب جديد
     if (texDirty_ || watchTex_ == 0 || subdialTex_ == 0 || cachedTexTab_ != activeTab_) {
         rebuildWatchTexture(activeTab_);
     }
@@ -1743,7 +1732,6 @@ void MainMenu::render(
     const float my = static_cast<float>(mouseY);
     const float glow = launchActive_ ? launchGlow_ : 0.0f;
 
-    // خلفية كونية مشرقة ذات عمق أزرق وبنفسجي مع نجوم متلألئة تملأ الشاشة
     glm::vec4 bgCol = glm::vec4(
         lerpF(0.055f, 0.24f, glow),
         lerpF(0.075f, 0.22f, glow),
@@ -1765,7 +1753,6 @@ void MainMenu::render(
         drawQuad(uiShader, screenW, screenH, st.nx * fw, st.ny * fh, sz, sz, starC);
     }
 
-    // قوس الساعة الفلكية العملاق على اليسار مع توهج متصاعد عند بدء اللعب
     const float watchBox = watchR_ * 2.0f;
     glm::vec4 watchTint(
         1.0f + glow * 0.45f,
@@ -1785,7 +1772,6 @@ void MainMenu::render(
         watchTint
     );
 
-    // نجوم متلألئة داخل ميناء الساعة
     for (size_t i = 0; i < sparkles_.size(); ++i) {
         const Sparkle& sp = sparkles_[i];
         float sx = watchCx_ + sp.ux * dialR_ * 0.90f;
@@ -1802,7 +1788,6 @@ void MainMenu::render(
         }
     }
 
-    // الساعة الصغيرة الدائرية (Subdial) + سهم ماين كرافت البكسلي
     const float subBox = subR_ * 2.24f;
     drawTexturedQuad(
         uiShader,
@@ -1827,21 +1812,18 @@ void MainMenu::render(
         glm::vec4(1.00f, 0.99f, 0.90f, 1.0f)
     );
 
-    // عقارب الساعة الكبيرة (نسبة 1:12)
     float initHourRad = glm::radians(-115.0f) + elapsedSec_ * 0.08f;
     float minuteRad = initHourRad + elapsedSec_ * 0.08f * 12.0f;
     drawRotatedNeedle(uiShader, screenW, screenH, watchCx_, watchCy_, initHourRad, dialR_ * 0.68f, dialR_ * 0.14f, 2.4f, glm::vec4(1.0f, 0.95f, 0.64f, 1.0f));
     drawRotatedNeedle(uiShader, screenW, screenH, watchCx_, watchCy_, minuteRad, dialR_ * 0.88f, dialR_ * 0.12f, 1.6f, glm::vec4(1.0f, 0.98f, 0.82f, 1.0f));
     drawQuad(uiShader, screenW, screenH, watchCx_ - 4.5f, watchCy_ - 4.5f, 9.0f, 9.0f, glm::vec4(1.0f, 0.96f, 0.68f, 1.0f));
 
-    // عرض إما زر PANEL المطوي في منتصف اليمين أو اللوحة الموسّعة
     if (panelExpandAnim_ < 0.04f) {
         renderCollapsedPanelButton(uiShader, screenW, screenH, mx, my);
     } else {
         renderExpandedPanel(uiShader, screenW, screenH, mx, my);
     }
 
-    // طبقة توهج خلابة تغمر الشاشة تدريجياً خلال مشهد الدخول للعالم (0.9s)
     if (launchActive_ && glow > 0.0f) {
         drawQuad(
             uiShader,

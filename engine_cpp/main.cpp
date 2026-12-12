@@ -685,12 +685,16 @@ int main(int argc, char** argv) {
         glClearColor(HORIZON_COLOR.r, HORIZON_COLOR.g, HORIZON_COLOR.b, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-         if (gameState == GameState::MainMenu) {
-            mainMenu.update(nowTime);
-            mainMenu.render(uiShader, winW, winH, curX, curY);
-            SDL_GL_SwapWindow(window);
-            continue;
-        }
+           if (gameState == GameState::MainMenu) {
+          mainMenu.update(nowTime);
+          if (mainMenu.handleClick(-1.0, -1.0, winW, winH) == MainMenu::Action::StartGame) {
+              startWorldWithSeed(mainMenu.selectedSeed());
+              continue;
+          }
+          mainMenu.render(uiShader, winW, winH, curX, curY);
+          SDL_GL_SwapWindow(window);
+          continue;
+      }
 
         bool uiLocked = inventory.isOpen() || pauseMenu.isOpen();
         glm::vec3 right = glm::normalize(glm::cross(camForward, glm::vec3(0, 1, 0)));

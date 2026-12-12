@@ -47,6 +47,7 @@ public:
     void layout(int screenW, int screenH);
     void update(float elapsedSec);
 
+    // تعيد Action::StartGame فقط بعد انتهاء مشهد التوهج (0.9s)
     Action handleClick(double px, double py, int screenW, int screenH);
     bool onFingerDown(int64_t fingerId, float normX, float normY, int screenW, int screenH);
     bool onFingerUp(int64_t fingerId, float normX, float normY, int screenW, int screenH);
@@ -62,6 +63,7 @@ public:
     unsigned int selectedSeed() const { return selectedSeed_; }
     const std::string& selectedWorldName() const { return selectedWorldName_; }
     Tab activeTab() const { return activeTab_; }
+    bool isLaunchSequenceActive() const { return launchActive_; }
 
 private:
     struct RectF {
@@ -84,12 +86,14 @@ private:
         int size;
     };
 
-    static constexpr int WATCH_TEX_SIZE = 512;
-    static constexpr int SUBDIAL_TEX_SIZE = 128;
+    static constexpr int WATCH_TEX_SIZE = 192;
+    static constexpr int SUBDIAL_TEX_SIZE = 64;
+    static constexpr float LAUNCH_GLOW_DURATION = 0.9f;
 
     int screenW_ = 1280;
     int screenH_ = 720;
     float elapsedSec_ = 0.0f;
+    bool hasLastElapsed_ = false;
 
     GLuint quadVao_ = 0;
     GLuint quadVbo_ = 0;
@@ -101,6 +105,16 @@ private:
     Tab activeTab_ = Tab::Info;
     float pointerRad_ = 0.0f;
     float targetPointerRad_ = 0.0f;
+
+    // حالة فتح وطيّ لوحة PANEL في منتصف اليمين
+    bool panelExpanded_ = false;
+    float panelExpandAnim_ = 0.0f; // 0.0 = زر PANEL مطوي، 1.0 = لوحة مفتوحة بالكامل
+
+    // حالة مشهد التوهج عند بدء اللعب (0.9s)
+    bool launchActive_ = false;
+    float launchTimer_ = 0.0f;
+    float launchGlow_ = 0.0f;
+    bool launchReadyToEnter_ = false;
 
     std::vector<WorldPreset> worlds_;
     int selectedIndex_ = 0;
@@ -128,9 +142,13 @@ private:
     float subCy_ = 0.0f;
     float subR_ = 0.0f;
 
-    // لوحة اليمين
+    // زر PANEL المطوي في منتصف الجانب الأيمن
+    RectF collapsedPanelBtnRect_{};
+
+    // لوحة اليمين المفتوحة
     RectF panelRect_{};
     RectF tabRects_[4]{};
+    RectF collapseBtnRect_{};
     RectF exitCornerRect_{};
     RectF contentBoxRect_{};
 
@@ -153,6 +171,8 @@ private:
     static bool contains(const RectF& r, float px, float py);
     static float targetAngleForTab(Tab t);
     void selectTab(Tab t);
+    void setPanelExpanded(bool expanded);
+    void beginLaunchSequence();
     void syncSelectedWorld(int idx);
     void ensureSelectionVisible();
     void scrollWorlds(int deltaRows);
@@ -195,12 +215,13 @@ private:
         const RectF& r,
         const glm::vec4& fillCol,
         const glm::vec4& borderCol,
+        const glm::vec4& outlineCol,
         float borderPx
     ) const;
 
-    // رسم النصوص بالخط البكسلي 5x7 عبر drawQuad
+    // خط بكسلي 5x7
     static const uint8_t* glyph5x7(char c);
-    float measureText5x7(const std::string& text, float pxSize, float letterSpacingPx = 1.0f) const;
+    float measureText5x7(const std::string& text, float pxSize, float letterSpacingPx = 1.5f) const;
     void drawText5x7(
         ShaderProgram& uiShader,
         int screenW,
@@ -211,7 +232,7 @@ private:
         float pxSize,
         const glm::vec4& color,
         float maxWidth = -1.0f,
-        float letterSpacingPx = 1.0f
+        float letterSpacingPx = 1.5f
     ) const;
     void drawCenteredText5x7(
         ShaderProgram& uiShader,
@@ -305,6 +326,33 @@ private:
         const RectF& btn,
         bool up,
         const glm::vec4& col
+    ) const;
+
+    void drawStarPortalBadge(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        float cx,
+        float cy,
+        float size,
+        const glm::vec4& starCol,
+        const glm::vec4& ringCol
+    ) const;
+
+    void renderCollapsedPanelButton(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        float mx,
+        float my
+    ) const;
+
+    void renderExpandedPanel(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        float mx,
+        float my
     ) const;
 
     void renderActiveTabContent(

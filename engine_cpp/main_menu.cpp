@@ -18,7 +18,6 @@ struct MenuVert {
 constexpr float TWO_PI = 6.28318530718f;
 constexpr float PI_F = 3.14159265359f;
 
-// خط بكسلي 5x7 (كل حرف 7 صفوف، كل صف يمثل 5 بتات من اليسار لليمين في أعلى 5 بتات من uint8_t)
 struct GlyphEntry {
     char ch;
     uint8_t rows[7];
@@ -84,6 +83,11 @@ float lerpF(float a, float b, float t) {
     return a + (b - a) * t;
 }
 
+float smoothstep01(float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
 glm::vec3 lerpRgb(const glm::vec3& a, const glm::vec3& b, float t) {
     t = std::clamp(t, 0.0f, 1.0f);
     return a + (b - a) * t;
@@ -101,11 +105,11 @@ char toUpperAscii(char c) {
 
 std::string sanitizeWorldName(const std::string& raw) {
     std::string out;
-    out.reserve(24);
+    out.reserve(22);
     for (char ch : raw) {
         if (static_cast<unsigned char>(ch) >= 32 && static_cast<unsigned char>(ch) <= 126) {
             out.push_back(toUpperAscii(ch));
-            if (out.size() >= 22) break;
+            if (out.size() >= 20) break;
         }
     }
     while (!out.empty() && out.back() == ' ') {
@@ -119,43 +123,43 @@ struct DialPalette {
     glm::vec3 mid;
     glm::vec3 deep;
     glm::vec3 ring;
-    glm::vec3 ornamentTint;
+    glm::vec3 ornament;
 };
 
 DialPalette paletteForTab(MainMenu::Tab tab) {
     switch (tab) {
         case MainMenu::Tab::Updates:
             return {
-                glm::vec3(0.98f, 0.99f, 1.00f),
-                glm::vec3(0.73f, 0.78f, 0.85f),
-                glm::vec3(0.36f, 0.41f, 0.49f),
-                glm::vec3(0.93f, 0.95f, 0.99f),
-                glm::vec3(0.82f, 0.88f, 0.96f)
+                glm::vec3(1.00f, 0.96f, 0.72f), // ذهبي مشرق
+                glm::vec3(0.32f, 0.72f, 0.98f), // أزرق سماوي حيوي
+                glm::vec3(0.11f, 0.25f, 0.62f), // أزرق ملكي عميق
+                glm::vec3(0.75f, 0.95f, 1.00f),
+                glm::vec3(0.20f, 0.95f, 0.88f)
             };
         case MainMenu::Tab::Help:
             return {
-                glm::vec3(0.47f, 0.96f, 0.76f),
-                glm::vec3(0.11f, 0.60f, 0.46f),
-                glm::vec3(0.04f, 0.24f, 0.20f),
-                glm::vec3(0.55f, 0.95f, 0.80f),
-                glm::vec3(0.75f, 0.96f, 0.86f)
+                glm::vec3(0.78f, 1.00f, 0.74f), // أخضر زمردي مضيء
+                glm::vec3(0.14f, 0.78f, 0.56f), // فيروزي أخضر غني
+                glm::vec3(0.05f, 0.28f, 0.26f),
+                glm::vec3(0.72f, 1.00f, 0.88f),
+                glm::vec3(0.22f, 0.96f, 0.85f)
             };
         case MainMenu::Tab::Worlds:
             return {
-                glm::vec3(0.11f, 0.13f, 0.16f),
-                glm::vec3(0.05f, 0.06f, 0.09f),
-                glm::vec3(0.02f, 0.03f, 0.04f),
-                glm::vec3(0.49f, 0.52f, 0.56f),
-                glm::vec3(0.00f, 0.00f, 0.00f)
+                glm::vec3(0.98f, 0.78f, 0.34f), // ذهبي دافئ
+                glm::vec3(0.36f, 0.22f, 0.78f), // بنفسجي نيلي مشرق
+                glm::vec3(0.12f, 0.18f, 0.44f),
+                glm::vec3(0.68f, 0.86f, 1.00f),
+                glm::vec3(0.22f, 0.95f, 0.88f)
             };
         case MainMenu::Tab::Info:
         default:
             return {
-                glm::vec3(0.62f, 0.28f, 0.92f),
-                glm::vec3(0.35f, 0.11f, 0.66f),
-                glm::vec3(0.13f, 0.03f, 0.29f),
-                glm::vec3(0.76f, 0.57f, 1.00f),
-                glm::vec3(1.00f, 1.00f, 1.00f)
+                glm::vec3(1.00f, 0.86f, 0.44f), // قلب ذهبي متوهج
+                glm::vec3(0.68f, 0.28f, 0.98f), // بنفسجي حيوي مشرق
+                glm::vec3(0.20f, 0.24f, 0.66f), // أزرق نيلي غني
+                glm::vec3(0.92f, 0.74f, 1.00f),
+                glm::vec3(0.20f, 0.96f, 0.88f)  // نقوش فيروزية حادة
             };
     }
 }
@@ -242,30 +246,31 @@ bool MainMenu::init() {
     };
 
     sparkles_.clear();
-    sparkles_.reserve(95);
-    const glm::vec4 sparkleCols[3] = {
-        glm::vec4(1.00f, 0.89f, 0.54f, 0.96f),
-        glm::vec4(0.76f, 0.57f, 1.00f, 0.94f),
-        glm::vec4(0.92f, 0.96f, 1.00f, 0.96f)
+    sparkles_.reserve(110);
+    const glm::vec4 sparkleCols[4] = {
+        glm::vec4(1.00f, 0.90f, 0.48f, 1.00f),
+        glm::vec4(0.84f, 0.62f, 1.00f, 1.00f),
+        glm::vec4(0.45f, 0.92f, 1.00f, 1.00f),
+        glm::vec4(1.00f, 0.98f, 0.88f, 1.00f)
     };
-    for (int i = 0; i < 95; ++i) {
+    for (int i = 0; i < 110; ++i) {
         float ang = nextRand01() * TWO_PI;
-        float rad = std::sqrt(nextRand01()) * 0.85f;
+        float rad = std::sqrt(nextRand01()) * 0.86f;
         sparkles_.push_back({
             std::cos(ang) * rad,
             std::sin(ang) * rad,
-            (i % 3 == 0) ? 2 : 1,
-            sparkleCols[i % 3]
+            (i % 2 == 0) ? 4 : 2,
+            sparkleCols[i % 4]
         });
     }
 
     bgStars_.clear();
-    bgStars_.reserve(85);
-    for (int i = 0; i < 85; ++i) {
+    bgStars_.reserve(105);
+    for (int i = 0; i < 105; ++i) {
         bgStars_.push_back({
             nextRand01(),
             nextRand01(),
-            (i % 3 == 0) ? 2 : 1
+            (i % 3 == 0) ? 4 : 2
         });
     }
 
@@ -279,6 +284,14 @@ bool MainMenu::init() {
     syncSelectedWorld(0);
     draftWorldName_ = "NEW WORLD 1";
     editingName_ = false;
+
+    panelExpanded_ = false;
+    panelExpandAnim_ = 0.0f;
+
+    launchActive_ = false;
+    launchTimer_ = 0.0f;
+    launchGlow_ = 0.0f;
+    launchReadyToEnter_ = false;
 
     activeTab_ = Tab::Info;
     targetPointerRad_ = targetAngleForTab(activeTab_);
@@ -296,6 +309,23 @@ float MainMenu::targetAngleForTab(Tab t) {
         case Tab::Help:    return PI_F;          // لليسار (180°)
         case Tab::Worlds:  return -PI_F * 0.5f;  // للأعلى (-90°)
         default:           return 0.0f;
+    }
+}
+
+void MainMenu::setPanelExpanded(bool expanded) {
+    panelExpanded_ = expanded;
+    if (!panelExpanded_) {
+        stopTextEditing();
+    }
+}
+
+void MainMenu::beginLaunchSequence() {
+    stopTextEditing();
+    if (!launchActive_) {
+        launchActive_ = true;
+        launchTimer_ = 0.0f;
+        launchGlow_ = 0.0f;
+        launchReadyToEnter_ = false;
     }
 }
 
@@ -345,13 +375,35 @@ void MainMenu::selectTab(Tab t) {
 
 void MainMenu::update(float elapsedSec) {
     float dt = 0.0f;
-    if (elapsedSec > elapsedSec_) {
+    if (hasLastElapsed_ && elapsedSec >= elapsedSec_) {
         dt = std::min(0.1f, elapsedSec - elapsedSec_);
+    } else if (!hasLastElapsed_) {
+        dt = 0.016f;
+        hasLastElapsed_ = true;
     }
     elapsedSec_ = elapsedSec;
 
-    const float alpha = (dt > 0.0f) ? (1.0f - std::exp(-7.5f * dt)) : 1.0f;
-    pointerRad_ += shortestAngleDiff(targetPointerRad_, pointerRad_) * alpha;
+    // حركة توسّع وطيّ ناعمة للوحة PANEL
+    const float targetExpand = panelExpanded_ ? 1.0f : 0.0f;
+    const float expandAlpha = 1.0f - std::exp(-11.0f * dt);
+    panelExpandAnim_ += (targetExpand - panelExpandAnim_) * expandAlpha;
+    if (std::abs(targetExpand - panelExpandAnim_) < 0.004f) {
+        panelExpandAnim_ = targetExpand;
+    }
+
+    // دوران سهم ماين كرافت بنعومة نحو التبويب المختار
+    const float ptrAlpha = 1.0f - std::exp(-8.5f * dt);
+    pointerRad_ += shortestAngleDiff(targetPointerRad_, pointerRad_) * ptrAlpha;
+
+    // مشهد التوهج المتصاعد عند الدخول للعالم لمدة 0.9 ثانية
+    if (launchActive_) {
+        launchTimer_ += dt;
+        float progress = std::clamp(launchTimer_ / LAUNCH_GLOW_DURATION, 0.0f, 1.0f);
+        launchGlow_ = smoothstep01(progress);
+        if (launchTimer_ >= LAUNCH_GLOW_DURATION) {
+            launchReadyToEnter_ = true;
+        }
+    }
 }
 
 void MainMenu::ensureSelectionVisible() {
@@ -456,29 +508,42 @@ void MainMenu::layout(int screenW, int screenH) {
     const float subAng = glm::radians(-90.0f + 4.25f * 30.0f);
     subCx_ = watchCx_ + std::cos(subAng) * (dialR_ * 0.54f);
     subCy_ = watchCy_ + std::sin(subAng) * (dialR_ * 0.54f);
-    subR_ = std::max(22.0f, dialR_ * 0.22f);
+    subR_ = std::max(24.0f, dialR_ * 0.22f);
 
-    // 3. لوحة اليمين بإطار أسود وحدود فضية باهتة (#9aa4b2)
+    // 3. زر PANEL المطوي في منتصف الجانب الأيمن
+    const float pillW = std::clamp(fw * 0.21f, 156.0f, 230.0f);
+    const float pillH = std::clamp(fh * 0.14f, 54.0f, 74.0f);
+    const float rightMargin = std::clamp(fw * 0.03f, 16.0f, 32.0f);
+    collapsedPanelBtnRect_ = {
+        fw - pillW - rightMargin,
+        (fh - pillH) * 0.5f,
+        pillW,
+        pillH
+    };
+
+    // 4. اللوحة المفتوحة على اليمين
     const float margin = std::clamp(fw * 0.02f, 12.0f, 22.0f);
-    const float panelX = std::max(watchCx_ + watchR_ * 0.58f, fw * 0.45f);
-    const float panelW = std::max(240.0f, fw - panelX - margin);
+    const float panelX = std::max(watchCx_ + watchR_ * 0.56f, fw * 0.43f);
+    const float panelW = std::max(260.0f, fw - panelX - margin);
     const float panelY = margin;
-    const float panelH = std::max(200.0f, fh - margin * 2.0f);
+    const float panelH = std::max(220.0f, fh - margin * 2.0f);
     panelRect_ = {panelX, panelY, panelW, panelH};
 
-    const float pad = 10.0f;
+    const float pad = 12.0f;
     const float innerX = panelX + pad;
-    const float innerW = std::max(160.0f, panelW - pad * 2.0f);
+    const float innerW = std::max(180.0f, panelW - pad * 2.0f);
 
-    // زر خروج صغير أنيق في الزاوية العلوية اليمنى للوحة
-    const float exitSz = std::clamp(panelH * 0.095f, 28.0f, 36.0f);
-    exitCornerRect_ = {panelX + panelW - exitSz - 8.0f, panelY + 8.0f, exitSz, exitSz};
+    // أزرار الزاوية العلوية اليمنى: طيّ اللوحة (—) وخروج (باب)
+    const float topBtnSz = std::clamp(panelH * 0.10f, 32.0f, 40.0f);
+    const float topGap = 6.0f;
+    exitCornerRect_ = {panelX + panelW - topBtnSz - 8.0f, panelY + 8.0f, topBtnSz, topBtnSz};
+    collapseBtnRect_ = {exitCornerRect_.x - topBtnSz - topGap, panelY + 8.0f, topBtnSz, topBtnSz};
 
-    // أزرار التبويبات الأربعة في الأعلى
-    const float tabGap = 5.0f;
-    const float tabsRowW = std::max(110.0f, innerW - exitSz - 8.0f);
-    const float tabW = std::max(26.0f, (tabsRowW - tabGap * 3.0f) / 4.0f);
-    const float tabH = std::clamp(panelH * 0.105f, 30.0f, 38.0f);
+    // أزرار التبويبات الأربعة (INFO, UPDATES, HELP, WORLDS) في الأعلى
+    const float tabGap = 6.0f;
+    const float tabsRowW = std::max(130.0f, collapseBtnRect_.x - innerX - 8.0f);
+    const float tabW = std::max(30.0f, (tabsRowW - tabGap * 3.0f) / 4.0f);
+    const float tabH = std::clamp(panelH * 0.11f, 34.0f, 42.0f);
     const float tabY = panelY + 8.0f;
 
     for (int i = 0; i < 4; ++i) {
@@ -491,35 +556,35 @@ void MainMenu::layout(int screenW, int screenH) {
     }
 
     // زر بدء اللعب الكبير في أسفل اللوحة
-    const float playH = std::clamp(panelH * 0.15f, 40.0f, 56.0f);
+    const float playH = std::clamp(panelH * 0.16f, 46.0f, 62.0f);
     const float playY = panelY + panelH - playH - pad;
     startBtnRect_ = {innerX, playY, innerW, playH};
 
     // صندوق محتوى التبويب الرئيسي
-    const float bodyTop = tabY + tabH + 8.0f;
-    const float bodyH = std::max(70.0f, playY - 8.0f - bodyTop);
+    const float bodyTop = tabY + tabH + 10.0f;
+    const float bodyH = std::max(90.0f, playY - 10.0f - bodyTop);
     contentBoxRect_ = {innerX, bodyTop, innerW, bodyH};
 
-    // تخطيط عناصر تبويب العوالم داخل contentBoxRect_
-    const float inputH = 28.0f;
-    const float renameW = std::clamp(innerW * 0.24f, 52.0f, 84.0f);
-    nameInputRect_ = {innerX, bodyTop, std::max(60.0f, innerW - renameW - tabGap), inputH};
+    // عناصر تبويب العوالم داخل contentBoxRect_
+    const float inputH = 32.0f;
+    const float renameW = std::clamp(innerW * 0.24f, 64.0f, 96.0f);
+    nameInputRect_ = {innerX, bodyTop, std::max(70.0f, innerW - renameW - tabGap), inputH};
     renameBtnRect_ = {nameInputRect_.x + nameInputRect_.w + tabGap, bodyTop, renameW, inputH};
 
-    const float toolsY = bodyTop + inputH + 6.0f;
-    const float toolH = 26.0f;
-    const float actBtnW = std::clamp(innerW * 0.18f, 32.0f, 50.0f);
+    const float toolsY = bodyTop + inputH + 7.0f;
+    const float toolH = 30.0f;
+    const float actBtnW = std::clamp(innerW * 0.18f, 36.0f, 54.0f);
     createWorldRect_ = {innerX, toolsY, actBtnW, toolH};
     deleteWorldRect_ = {innerX + actBtnW + tabGap, toolsY, actBtnW, toolH};
 
-    const float navW = 30.0f;
+    const float navW = 34.0f;
     scrollDownRect_ = {innerX + innerW - navW, toolsY, navW, toolH};
     scrollUpRect_   = {innerX + innerW - navW * 2.0f - tabGap, toolsY, navW, toolH};
 
-    const float rowsTop = toolsY + toolH + 6.0f;
-    const float rowsAvailH = std::max(45.0f, (bodyTop + bodyH) - rowsTop);
-    const float rowGap = 4.0f;
-    const float rowH = std::max(14.0f, (rowsAvailH - rowGap * 2.0f) / 3.0f);
+    const float rowsTop = toolsY + toolH + 7.0f;
+    const float rowsAvailH = std::max(54.0f, (bodyTop + bodyH) - rowsTop);
+    const float rowGap = 5.0f;
+    const float rowH = std::max(16.0f, (rowsAvailH - rowGap * 2.0f) / 3.0f);
 
     for (int r = 0; r < 3; ++r) {
         worldRowRects_[r] = {
@@ -538,10 +603,28 @@ bool MainMenu::contains(const RectF& r, float px, float py) {
 MainMenu::Action MainMenu::evaluatePointClick(float px, float py, int screenW, int screenH) {
     layout(screenW, screenH);
 
+    if (launchActive_) {
+        return launchReadyToEnter_ ? Action::StartGame : Action::None;
+    }
+
     // النقر داخل الميناء يبدّل التبويبات بسلاسة
     if (std::hypot(px - watchCx_, py - watchCy_) <= dialR_ * 0.88f) {
         int nextIdx = (static_cast<int>(activeTab_) + 1) % 4;
         selectTab(static_cast<Tab>(nextIdx));
+        return Action::None;
+    }
+
+    // إذا كانت اللوحة مطوية، النقر على زر PANEL يفتحها بحركة توسّع ناعمة
+    if (!panelExpanded_) {
+        if (contains(collapsedPanelBtnRect_, px, py)) {
+            setPanelExpanded(true);
+        }
+        return Action::None;
+    }
+
+    // اللوحة مفتوحة: أزرار الطيّ والخروج والتبويبات
+    if (contains(collapseBtnRect_, px, py)) {
+        setPanelExpanded(false);
         return Action::None;
     }
 
@@ -608,7 +691,8 @@ MainMenu::Action MainMenu::evaluatePointClick(float px, float py, int screenW, i
     setEditingName(false);
 
     if (contains(startBtnRect_, px, py)) {
-        return Action::StartGame;
+        beginLaunchSequence();
+        return Action::None;
     }
 
     return Action::None;
@@ -649,14 +733,13 @@ const uint8_t* MainMenu::glyph5x7(char c) {
     for (const auto& g : FONT_5X7) {
         if (g.ch == up) return g.rows;
     }
-    return FONT_5X7[0].rows; // مساحة فارغة للحروف غير المعرفة
+    return FONT_5X7[0].rows;
 }
 
 float MainMenu::measureText5x7(const std::string& text, float pxSize, float letterSpacingPx) const {
     if (text.empty()) return 0.0f;
-    float unit = std::max(1.0f, pxSize / 7.0f);
-    float glyphW = unit * 5.0f;
-    float adv = glyphW + std::max(1.0f, unit * 1.0f + letterSpacingPx);
+    float cell = std::max(2.0f, std::floor(pxSize / 7.0f));
+    float adv = cell * 5.0f + std::max(2.0f, cell * 0.5f + letterSpacingPx);
     return static_cast<float>(text.size()) * adv - letterSpacingPx;
 }
 
@@ -673,9 +756,9 @@ void MainMenu::drawText5x7(
     float letterSpacingPx
 ) const {
     if (text.empty()) return;
-    float unit = std::max(1.0f, pxSize / 7.0f);
-    float cell = std::max(1.0f, std::floor(unit));
-    float adv = cell * 5.0f + std::max(1.0f, cell + letterSpacingPx);
+    float cell = std::max(2.0f, std::floor(pxSize / 7.0f));
+    float adv = cell * 5.0f + std::max(2.0f, cell * 0.5f + letterSpacingPx);
+    const glm::vec4 shadowCol(0.03f, 0.04f, 0.09f, color.a * 0.85f);
 
     float cursorX = x;
     for (char c : text) {
@@ -687,16 +770,10 @@ void MainMenu::drawText5x7(
             uint8_t bits = rows[r];
             for (int col = 0; col < 5; ++col) {
                 if ((bits & (0x80u >> col)) != 0) {
-                    drawQuad(
-                        uiShader,
-                        screenW,
-                        screenH,
-                        cursorX + static_cast<float>(col) * cell,
-                        y + static_cast<float>(r) * cell,
-                        cell,
-                        cell,
-                        color
-                    );
+                    float px = cursorX + static_cast<float>(col) * cell;
+                    float py = y + static_cast<float>(r) * cell;
+                    drawQuad(uiShader, screenW, screenH, px + 1.5f, py + 1.5f, cell, cell, shadowCol);
+                    drawQuad(uiShader, screenW, screenH, px, py, cell, cell, color);
                 }
             }
         }
@@ -713,13 +790,12 @@ void MainMenu::drawCenteredText5x7(
     float pxSize,
     const glm::vec4& color
 ) const {
-    float unit = std::max(1.0f, pxSize / 7.0f);
-    float cell = std::max(1.0f, std::floor(unit));
+    float cell = std::max(2.0f, std::floor(pxSize / 7.0f));
     float textH = cell * 7.0f;
-    float textW = measureText5x7(text, pxSize, 0.5f);
-    float tx = box.x + std::max(4.0f, (box.w - textW) * 0.5f);
+    float textW = measureText5x7(text, pxSize, 1.0f);
+    float tx = box.x + std::max(6.0f, (box.w - textW) * 0.5f);
     float ty = box.y + (box.h - textH) * 0.5f;
-    drawText5x7(uiShader, screenW, screenH, text, tx, ty, pxSize, color, box.w - 8.0f, 0.5f);
+    drawText5x7(uiShader, screenW, screenH, text, tx, ty, pxSize, color, box.w - 10.0f, 1.0f);
 }
 
 void MainMenu::rebuildWatchTexture(Tab tab) const {
@@ -734,15 +810,17 @@ void MainMenu::rebuildWatchTexture(Tab tab) const {
     const float bezelOuterR = caseR * 0.96f;
     const float bezelInnerR = caseR * 0.70f;
 
-    const glm::vec3 goldHi(1.00f, 0.96f, 0.78f);
-    const glm::vec3 goldBright(0.96f, 0.78f, 0.36f);
-    const glm::vec3 goldMid(0.83f, 0.62f, 0.22f);
-    const glm::vec3 bronzeDk(0.33f, 0.21f, 0.07f);
+    const glm::vec3 inkOutline(0.07f, 0.05f, 0.14f);
+    const glm::vec3 goldHi(1.00f, 0.96f, 0.68f);
+    const glm::vec3 goldBright(1.00f, 0.80f, 0.30f);
+    const glm::vec3 goldMid(0.86f, 0.60f, 0.16f);
+    const glm::vec3 bronzeDk(0.42f, 0.24f, 0.07f);
 
+    // 8 أهلة ذهبية متوازنة كل 45 درجة + نجمة ثمانية حمراء ياقوتية في قلب كل هلال
     struct CrescentItem { float x, y, r, ang; };
     CrescentItem crescents[8];
     const float cresRingR = (bezelInnerR + bezelOuterR) * 0.5f;
-    const float cresR = std::max(8.0f, (bezelOuterR - bezelInnerR) * 0.38f);
+    const float cresR = std::max(5.0f, (bezelOuterR - bezelInnerR) * 0.39f);
     for (int i = 0; i < 8; ++i) {
         float a = glm::radians(static_cast<float>(i) * 45.0f);
         crescents[i] = {
@@ -762,11 +840,19 @@ void MainMenu::rebuildWatchTexture(Tab tab) const {
             float r = std::hypot(dx, dy);
             size_t idx = static_cast<size_t>((y * w + x) * 4);
 
-            if (r > caseR + 1.5f) {
+            if (r > caseR + 1.2f) {
                 rgba[idx + 0] = 0;
                 rgba[idx + 1] = 0;
                 rgba[idx + 2] = 0;
                 rgba[idx + 3] = 0;
+                continue;
+            }
+
+            if (r >= caseR - 1.2f) {
+                rgba[idx + 0] = static_cast<uint8_t>(inkOutline.r * 255.0f);
+                rgba[idx + 1] = static_cast<uint8_t>(inkOutline.g * 255.0f);
+                rgba[idx + 2] = static_cast<uint8_t>(inkOutline.b * 255.0f);
+                rgba[idx + 3] = 255;
                 continue;
             }
 
@@ -776,69 +862,68 @@ void MainMenu::rebuildWatchTexture(Tab tab) const {
             if (r >= bezelInnerR) {
                 float span = std::max(1.0f, bezelOuterR - bezelInnerR);
                 float normR = std::clamp((r - bezelInnerR) / span, 0.0f, 1.0f);
-                float polish = 0.5f + 0.5f * std::cos((normR - 0.38f) * PI_F * 2.2f);
+                float polish = 0.5f + 0.5f * std::cos((normR - 0.36f) * PI_F * 2.2f);
                 float sheen = 0.5f + 0.5f * std::cos(ang - 0.55f);
 
                 rgb = lerpRgb(bronzeDk, goldMid, 0.35f + 0.65f * sheen);
-                rgb = lerpRgb(rgb, goldBright, polish * 0.72f);
+                rgb = lerpRgb(rgb, goldBright, polish * 0.78f);
 
-                float scroll = 0.55f * std::sin(ang * 28.0f + normR * 5.0f) +
-                               0.45f * std::cos(ang * 14.0f - normR * 8.0f);
-                if (normR > 0.14f && normR < 0.86f && scroll > 0.22f) {
-                    glm::vec3 rawOrn = lerpRgb(
-                        glm::vec3(0.08f, 0.46f, 0.48f),
-                        glm::vec3(0.37f, 0.87f, 0.85f),
-                        (scroll - 0.22f) / 0.65f
-                    );
-                    float lum = 0.299f * rawOrn.r + 0.587f * rawOrn.g + 0.114f * rawOrn.b;
-                    glm::vec3 grayOrn(lum);
-                    glm::vec3 styledOrn = grayOrn + (rawOrn - grayOrn) * pal.ornamentTint;
-                    rgb = lerpRgb(rgb, styledOrn, 0.78f);
+                // نقوش فيروزية حادة على الإطار الذهبي
+                float scroll = 0.55f * std::sin(ang * 24.0f + normR * 5.0f) +
+                               0.45f * std::cos(ang * 12.0f - normR * 7.0f);
+                if (normR > 0.16f && normR < 0.84f && scroll > 0.25f) {
+                    rgb = lerpRgb(rgb, pal.ornament, 0.85f);
                 }
 
-                if (std::abs(r - bezelOuterR) < 1.2f || std::abs(r - bezelInnerR) < 1.2f) {
+                // حدود تحديد داكنة وحواف ذهبية لامعة
+                if (std::abs(r - bezelOuterR) < 1.1f || std::abs(r - bezelInnerR) < 1.1f) {
+                    rgb = inkOutline;
+                } else if (std::abs(r - (bezelOuterR - 1.8f)) < 1.0f || std::abs(r - (bezelInnerR + 1.8f)) < 1.0f) {
                     rgb = goldHi;
                 }
 
+                // الأهلة الثمانية والنجوم الياقوتية الحمراء المتوهجة
                 for (int k = 0; k < 8; ++k) {
                     const CrescentItem& c = crescents[k];
                     float dOut = std::hypot(px - c.x, py - c.y);
                     if (dOut <= c.r) {
-                        float cutX = c.x + std::cos(c.ang) * (c.r * 0.42f);
-                        float cutY = c.y + std::sin(c.ang) * (c.r * 0.42f);
-                        float dCut = std::hypot(px - cutX, py - cutY);
-                        if (dCut >= c.r * 0.84f) {
-                            rgb = goldHi;
-                        }
-                        float stX = c.x + std::cos(c.ang) * (c.r * 0.50f);
-                        float stY = c.y + std::sin(c.ang) * (c.r * 0.50f);
-                        float starR = std::max(4.5f, c.r * 0.38f);
-                        if (pointInOctagram(px, py, stX, stY, starR, c.ang)) {
-                            float stDist = std::hypot(px - stX, py - stY) / starR;
-                            rgb = lerpRgb(glm::vec3(1.00f, 0.76f, 0.80f), glm::vec3(0.92f, 0.14f, 0.24f), stDist);
+                        if (dOut >= c.r - 1.0f) {
+                            rgb = inkOutline;
+                        } else {
+                            float cutX = c.x + std::cos(c.ang) * (c.r * 0.42f);
+                            float cutY = c.y + std::sin(c.ang) * (c.r * 0.42f);
+                            float dCut = std::hypot(px - cutX, py - cutY);
+                            rgb = (dCut >= c.r * 0.84f) ? goldHi : goldMid;
+
+                            float stX = c.x + std::cos(c.ang) * (c.r * 0.50f);
+                            float stY = c.y + std::sin(c.ang) * (c.r * 0.50f);
+                            float starR = std::max(2.6f, c.r * 0.39f);
+                            if (pointInOctagram(px, py, stX, stY, starR, c.ang)) {
+                                float stDist = std::hypot(px - stX, py - stY) / starR;
+                                rgb = lerpRgb(glm::vec3(1.00f, 0.72f, 0.76f), glm::vec3(0.95f, 0.12f, 0.26f), stDist);
+                            }
                         }
                     }
                 }
             } else {
                 float rt = std::clamp(r / std::max(1.0f, bezelInnerR), 0.0f, 1.0f);
                 float swirl = 0.5f + 0.5f * std::sin(ang * 3.0f + rt * 5.0f);
-                if (rt < 0.55f) {
-                    rgb = lerpRgb(pal.mid, pal.deep, rt / 0.55f);
+                if (rt < 0.50f) {
+                    rgb = lerpRgb(pal.center, pal.mid, rt / 0.50f);
                 } else {
-                    rgb = lerpRgb(pal.deep, pal.center, (1.0f - rt) * 0.35f);
+                    rgb = lerpRgb(pal.mid, pal.deep, (rt - 0.50f) / 0.50f);
                 }
-                rgb = lerpRgb(rgb, pal.ring, swirl * 0.25f);
+                rgb = lerpRgb(rgb, pal.ring, swirl * 0.28f);
 
-                if (std::abs(r - bezelInnerR * 0.76f) < 1.1f || std::abs(r - bezelInnerR * 0.46f) < 1.0f) {
-                    rgb = lerpRgb(rgb, goldMid, 0.72f);
+                if (std::abs(r - bezelInnerR * 0.76f) < 0.9f || std::abs(r - bezelInnerR * 0.46f) < 0.85f) {
+                    rgb = lerpRgb(rgb, goldBright, 0.75f);
                 }
             }
 
-            float alpha = (r > caseR) ? std::clamp(1.0f - (r - caseR) / 1.5f, 0.0f, 1.0f) : 1.0f;
             rgba[idx + 0] = static_cast<uint8_t>(std::clamp(rgb.r * 255.0f, 0.0f, 255.0f));
             rgba[idx + 1] = static_cast<uint8_t>(std::clamp(rgb.g * 255.0f, 0.0f, 255.0f));
             rgba[idx + 2] = static_cast<uint8_t>(std::clamp(rgb.b * 255.0f, 0.0f, 255.0f));
-            rgba[idx + 3] = static_cast<uint8_t>(std::clamp(alpha * 255.0f, 0.0f, 255.0f));
+            rgba[idx + 3] = 255;
         }
     }
 
@@ -846,8 +931,8 @@ void MainMenu::rebuildWatchTexture(Tab tab) const {
         glGenTextures(1, &watchTex_);
     }
     glBindTexture(GL_TEXTURE_2D, watchTex_);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
@@ -867,10 +952,11 @@ void MainMenu::rebuildSubdialTexture(Tab tab) const {
     const float cx = w * 0.5f;
     const float cy = h * 0.5f;
     const float bezelR = w * 0.47f;
-    const float subR = bezelR * 0.88f;
+    const float subR = bezelR * 0.86f;
 
-    const glm::vec3 goldHi(1.00f, 0.92f, 0.60f);
-    const glm::vec3 bronzeDk(0.34f, 0.22f, 0.08f);
+    const glm::vec3 inkOutline(0.07f, 0.05f, 0.14f);
+    const glm::vec3 goldHi(1.00f, 0.94f, 0.62f);
+    const glm::vec3 bronzeDk(0.42f, 0.24f, 0.07f);
 
     for (int y = 0; y < h; ++y) {
         float py = static_cast<float>(y) + 0.5f;
@@ -881,7 +967,7 @@ void MainMenu::rebuildSubdialTexture(Tab tab) const {
             float r = std::hypot(dx, dy);
             size_t idx = static_cast<size_t>((y * w + x) * 4);
 
-            if (r > bezelR + 1.2f) {
+            if (r > bezelR + 1.0f) {
                 rgba[idx + 0] = 0;
                 rgba[idx + 1] = 0;
                 rgba[idx + 2] = 0;
@@ -892,7 +978,9 @@ void MainMenu::rebuildSubdialTexture(Tab tab) const {
             float ang = std::atan2(dy, dx);
             glm::vec3 rgb(0.0f);
 
-            if (r >= subR) {
+            if (r >= bezelR - 1.1f) {
+                rgb = inkOutline;
+            } else if (r >= subR) {
                 float rim = 0.5f + 0.5f * std::cos(ang - 0.65f);
                 rgb = lerpRgb(bronzeDk, goldHi, rim);
             } else {
@@ -902,8 +990,8 @@ void MainMenu::rebuildSubdialTexture(Tab tab) const {
                 } else {
                     rgb = lerpRgb(pal.mid, pal.deep, (rt - 0.45f) / 0.55f);
                 }
-                if (std::abs(r - subR * 0.80f) < 0.85f || std::abs(r - subR * 0.54f) < 0.80f) {
-                    rgb = lerpRgb(rgb, pal.ring, 0.78f);
+                if (std::abs(r - subR * 0.80f) < 0.85f || std::abs(r - subR * 0.52f) < 0.80f) {
+                    rgb = lerpRgb(rgb, pal.ring, 0.80f);
                 }
             }
 
@@ -912,17 +1000,16 @@ void MainMenu::rebuildSubdialTexture(Tab tab) const {
                 float tx = cx + std::cos(tickAng) * (subR * 0.84f);
                 float ty = cy + std::sin(tickAng) * (subR * 0.84f);
                 float dTick = std::hypot(px - tx, py - ty);
-                float tickRad = (k % 3 == 0) ? 2.6f : 1.6f;
+                float tickRad = (k % 3 == 0) ? 1.7f : 1.1f;
                 if (dTick <= tickRad) {
                     rgb = (k % 3 == 0) ? goldHi : pal.ring;
                 }
             }
 
-            float alpha = (r > bezelR) ? std::clamp(1.0f - (r - bezelR) / 1.2f, 0.0f, 1.0f) : 1.0f;
             rgba[idx + 0] = static_cast<uint8_t>(std::clamp(rgb.r * 255.0f, 0.0f, 255.0f));
             rgba[idx + 1] = static_cast<uint8_t>(std::clamp(rgb.g * 255.0f, 0.0f, 255.0f));
             rgba[idx + 2] = static_cast<uint8_t>(std::clamp(rgb.b * 255.0f, 0.0f, 255.0f));
-            rgba[idx + 3] = static_cast<uint8_t>(std::clamp(alpha * 255.0f, 0.0f, 255.0f));
+            rgba[idx + 3] = 255;
         }
     }
 
@@ -930,8 +1017,8 @@ void MainMenu::rebuildSubdialTexture(Tab tab) const {
         glGenTextures(1, &subdialTex_);
     }
     glBindTexture(GL_TEXTURE_2D, subdialTex_);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
@@ -997,9 +1084,15 @@ void MainMenu::drawFrameBox(
     const RectF& r,
     const glm::vec4& fillCol,
     const glm::vec4& borderCol,
+    const glm::vec4& outlineCol,
     float borderPx
 ) const {
+    if (r.w <= 2.0f || r.h <= 2.0f) return;
+    // حد خارجي بكسلي داكن لزيادة الحدة والتباين
+    drawQuad(uiShader, screenW, screenH, r.x - 1.5f, r.y - 1.5f, r.w + 3.0f, r.h + 3.0f, outlineCol);
+    // تعبئة داخلية غنية
     drawQuad(uiShader, screenW, screenH, r.x, r.y, r.w, r.h, fillCol);
+    // إطار مضيء واضح
     drawQuad(uiShader, screenW, screenH, r.x, r.y, r.w, borderPx, borderCol);
     drawQuad(uiShader, screenW, screenH, r.x, r.y + r.h - borderPx, r.w, borderPx, borderCol);
     drawQuad(uiShader, screenW, screenH, r.x, r.y, borderPx, r.h, borderCol);
@@ -1023,14 +1116,16 @@ void MainMenu::drawRotatedNeedle(
     const float uy = std::sin(angleRad);
     const float nx = -uy;
     const float ny = ux;
+    const glm::vec4 outline(0.08f, 0.05f, 0.16f, col.a);
 
     for (int i = 0; i <= steps; ++i) {
         float t = static_cast<float>(i) / static_cast<float>(steps);
         float along = lerpF(-tailLen, length, t);
         float taper = (along >= 0.0f) ? lerpF(1.0f, 0.25f, along / std::max(1.0f, length)) : 0.85f;
-        float w = std::max(1.5f, halfThick * 2.0f * taper);
+        float w = std::max(2.0f, halfThick * 2.0f * taper);
         float px = cx + ux * along - nx * (w * 0.5f);
         float py = cy + uy * along - ny * (w * 0.5f);
+        drawQuad(uiShader, screenW, screenH, px - 1.0f, py - 1.0f, w + 2.0f, w + 2.0f, outline);
         drawQuad(uiShader, screenW, screenH, px, py, w, w, col);
     }
 }
@@ -1055,7 +1150,7 @@ void MainMenu::drawMinecraftArrow(
     const float headLen = std::max(8.0f, radius * 0.34f);
     const float headBase = std::max(0.0f, tipAlong - headLen);
     const float headHalfW = std::max(4.5f, radius * 0.20f);
-    const float shaftHalfW = std::max(1.3f, radius * 0.055f);
+    const float shaftHalfW = std::max(1.4f, radius * 0.055f);
     const float tailBack = -radius * 0.36f;
     const float fletchBack = -radius * 0.44f;
     const float fletchFront = -radius * 0.14f;
@@ -1069,7 +1164,7 @@ void MainMenu::drawMinecraftArrow(
 
     for (int pass = 0; pass < 2; ++pass) {
         const glm::vec4& c = (pass == 0) ? outlineCol : fillCol;
-        const float extra = (pass == 0) ? 1.5f : 0.0f;
+        const float extra = (pass == 0) ? 1.8f : 0.0f;
 
         int shaftSteps = 14;
         for (int s = 0; s <= shaftSteps; ++s) {
@@ -1085,7 +1180,7 @@ void MainMenu::drawMinecraftArrow(
             int wSteps = std::max(1, static_cast<int>(hw * 1.6f));
             for (int k = -wSteps; k <= wSteps; ++k) {
                 float p = (static_cast<float>(k) / std::max(1, wSteps)) * hw;
-                emitPx(a, p, 2.2f + extra * 0.5f, c);
+                emitPx(a, p, 2.4f + extra * 0.5f, c);
             }
         }
 
@@ -1094,7 +1189,7 @@ void MainMenu::drawMinecraftArrow(
                 float t = static_cast<float>(f) / 5.0f;
                 float a = lerpF(fletchBack, fletchFront, t);
                 float p = static_cast<float>(side) * lerpF(fletchW, shaftHalfW, t * 0.75f);
-                emitPx(a, p, 2.2f + extra * 0.5f, c);
+                emitPx(a, p, 2.4f + extra * 0.5f, c);
             }
         }
     }
@@ -1108,16 +1203,16 @@ void MainMenu::drawSeedBars(
     unsigned int seed,
     bool selected
 ) const {
-    const int cols = 6;
+    const int cols = 5;
     const float padX = 6.0f;
-    const float padY = std::max(3.0f, card.h * 0.22f);
-    const float availW = std::max(14.0f, card.w * 0.16f);
+    const float padY = std::max(3.0f, card.h * 0.20f);
+    const float availW = std::max(15.0f, card.w * 0.14f);
     const float availH = std::max(6.0f, card.h - padY * 2.0f);
     const float stepW = availW / static_cast<float>(cols);
-    const float barW = std::max(2.0f, stepW * 0.58f);
+    const float barW = std::max(2.5f, stepW * 0.62f);
 
-    const glm::vec4 c1 = selected ? glm::vec4(0.32f, 0.90f, 0.60f, 0.96f) : glm::vec4(0.75f, 0.58f, 0.98f, 0.85f);
-    const glm::vec4 c2 = selected ? glm::vec4(0.98f, 0.82f, 0.34f, 0.96f) : glm::vec4(0.45f, 0.82f, 0.95f, 0.80f);
+    const glm::vec4 c1 = selected ? glm::vec4(0.35f, 0.96f, 0.64f, 1.00f) : glm::vec4(0.84f, 0.64f, 1.00f, 0.95f);
+    const glm::vec4 c2 = selected ? glm::vec4(1.00f, 0.86f, 0.36f, 1.00f) : glm::vec4(0.42f, 0.88f, 1.00f, 0.92f);
 
     for (int i = 0; i < cols; ++i) {
         unsigned int bits = (seed >> (i * 3)) & 0x7u;
@@ -1138,32 +1233,13 @@ void MainMenu::drawTabSymbol(
     bool active
 ) const {
     const glm::vec4 col = active
-        ? glm::vec4(0.95f, 0.97f, 1.00f, 1.00f)
-        : glm::vec4(0.604f, 0.643f, 0.698f, 0.88f);
-    const float cx = rect.x + rect.w * 0.5f;
-    const float cy = rect.y + rect.h * 0.5f;
-    const float s = std::min(rect.w, rect.h) * 0.24f;
-
-    switch (tab) {
-        case Tab::Info:
-            drawQuad(uiShader, screenW, screenH, cx - 2.0f, cy - s, 4.0f, 4.0f, col);
-            drawQuad(uiShader, screenW, screenH, cx - 2.0f, cy - s * 0.25f, 4.0f, s * 1.25f, col);
-            break;
-        case Tab::Updates:
-            drawQuad(uiShader, screenW, screenH, cx - s, cy + s * 0.2f, s * 0.5f, s * 0.8f, col);
-            drawQuad(uiShader, screenW, screenH, cx - s * 0.25f, cy - s * 0.2f, s * 0.5f, s * 1.2f, col);
-            drawQuad(uiShader, screenW, screenH, cx + s * 0.5f, cy - s * 0.7f, s * 0.5f, s * 1.7f, col);
-            break;
-        case Tab::Help:
-            drawQuad(uiShader, screenW, screenH, cx - s * 0.5f, cy - s, s, 3.0f, col);
-            drawQuad(uiShader, screenW, screenH, cx + s * 0.5f - 3.0f, cy - s, 3.0f, s * 0.9f, col);
-            drawQuad(uiShader, screenW, screenH, cx - 2.0f, cy + s * 0.1f, 4.0f, 3.0f, col);
-            drawQuad(uiShader, screenW, screenH, cx - 2.0f, cy + s * 0.7f, 4.0f, 4.0f, col);
-            break;
-        case Tab::Worlds:
-            drawFrameBox(uiShader, screenW, screenH, {cx - s * 0.75f, cy - s * 0.75f, s * 1.5f, s * 1.5f}, col * 0.20f, col, 2.0f);
-            break;
-    }
+        ? glm::vec4(1.00f, 0.92f, 0.52f, 1.00f)
+        : glm::vec4(0.76f, 0.84f, 0.96f, 0.92f);
+    const char* label = "INFO";
+    if (tab == Tab::Updates) label = "NEWS";
+    else if (tab == Tab::Help) label = "HELP";
+    else if (tab == Tab::Worlds) label = "MAPS";
+    drawCenteredText5x7(uiShader, screenW, screenH, label, rect, 12.0f, col);
 }
 
 void MainMenu::drawPlayIcon(
@@ -1173,9 +1249,9 @@ void MainMenu::drawPlayIcon(
     const RectF& btn,
     const glm::vec4& col
 ) const {
-    const float h = btn.h * 0.42f;
-    const float w = std::min(btn.w * 0.16f, h * 0.90f);
-    const float startX = btn.x + btn.w * 0.5f - w * 0.45f;
+    const float h = btn.h * 0.44f;
+    const float w = std::min(btn.w * 0.14f, h * 0.92f);
+    const float startX = btn.x + btn.w * 0.28f;
     const float cy = btn.y + btn.h * 0.5f;
 
     const int steps = 12;
@@ -1198,7 +1274,7 @@ void MainMenu::drawExitDoorIcon(
     const float sz = std::min(btn.w, btn.h) * 0.46f;
     const float cx = btn.x + btn.w * 0.5f;
     const float cy = btn.y + btn.h * 0.5f;
-    const float thick = std::max(2.0f, sz * 0.22f);
+    const float thick = std::max(2.2f, sz * 0.22f);
 
     drawQuad(uiShader, screenW, screenH, cx - sz * 0.55f, cy - sz * 0.55f, sz * 0.60f, thick, col);
     drawQuad(uiShader, screenW, screenH, cx - sz * 0.55f, cy + sz * 0.55f - thick, sz * 0.60f, thick, col);
@@ -1217,7 +1293,7 @@ void MainMenu::drawPlusIcon(
     const float sz = std::min(btn.w, btn.h) * 0.44f;
     const float cx = btn.x + btn.w * 0.5f;
     const float cy = btn.y + btn.h * 0.5f;
-    const float thick = std::max(2.2f, sz * 0.25f);
+    const float thick = std::max(2.5f, sz * 0.26f);
 
     drawQuad(uiShader, screenW, screenH, cx - sz * 0.5f, cy - thick * 0.5f, sz, thick, col);
     drawQuad(uiShader, screenW, screenH, cx - thick * 0.5f, cy - sz * 0.5f, thick, sz, col);
@@ -1233,7 +1309,7 @@ void MainMenu::drawTrashIcon(
     const float sz = std::min(btn.w, btn.h) * 0.44f;
     const float cx = btn.x + btn.w * 0.5f;
     const float cy = btn.y + btn.h * 0.5f;
-    const float thick = 2.0f;
+    const float thick = 2.2f;
 
     drawQuad(uiShader, screenW, screenH, cx - sz * 0.5f, cy - sz * 0.35f, sz, thick, col);
     drawQuad(uiShader, screenW, screenH, cx - sz * 0.35f, cy - sz * 0.35f, thick, sz * 0.85f, col);
@@ -1255,11 +1331,186 @@ void MainMenu::drawChevronIcon(
 
     for (int s = 0; s < 5; ++s) {
         float frac = static_cast<float>(s) / 4.0f;
-        float py = cy + dir * (frac - 0.5f) * 7.0f;
-        float span = (1.0f - frac) * 6.0f;
+        float py = cy + dir * (frac - 0.5f) * 8.0f;
+        float span = (1.0f - frac) * 7.0f;
         drawQuad(uiShader, screenW, screenH, cx - span - 1.5f, py - 1.5f, 3.0f, 3.0f, col);
         drawQuad(uiShader, screenW, screenH, cx + span - 1.5f, py - 1.5f, 3.0f, 3.0f, col);
     }
+}
+
+void MainMenu::drawStarPortalBadge(
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    float cx,
+    float cy,
+    float size,
+    const glm::vec4& starCol,
+    const glm::vec4& ringCol
+) const {
+    const float r = size * 0.5f;
+    const float arm = std::max(3.0f, size * 0.16f);
+    const float core = std::max(4.0f, size * 0.34f);
+    // بوابة نجمية بكسلية مضيئة
+    drawQuad(uiShader, screenW, screenH, cx - r, cy - r, size, size, ringCol);
+    drawQuad(uiShader, screenW, screenH, cx - r + 2.5f, cy - r + 2.5f, size - 5.0f, size - 5.0f, glm::vec4(0.14f, 0.10f, 0.28f, 1.0f));
+    drawQuad(uiShader, screenW, screenH, cx - arm * 0.5f, cy - r + 3.0f, arm, size - 6.0f, starCol);
+    drawQuad(uiShader, screenW, screenH, cx - r + 3.0f, cy - arm * 0.5f, size - 6.0f, arm, starCol);
+    drawQuad(uiShader, screenW, screenH, cx - core * 0.5f, cy - core * 0.5f, core, core, glm::vec4(1.00f, 0.96f, 0.72f, 1.00f));
+}
+
+void MainMenu::renderCollapsedPanelButton(
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    float mx,
+    float my
+) const {
+    const bool hov = contains(collapsedPanelBtnRect_, mx, my);
+    const float pulse = 0.5f + 0.5f * std::sin(elapsedSec_ * 4.0f);
+
+    drawFrameBox(
+        uiShader,
+        screenW,
+        screenH,
+        collapsedPanelBtnRect_,
+        hov ? glm::vec4(0.22f, 0.15f, 0.44f, 0.98f) : glm::vec4(0.11f, 0.14f, 0.30f, 0.96f),
+        glm::vec4(1.00f, 0.84f, 0.38f, 0.85f + 0.15f * pulse),
+        glm::vec4(0.06f, 0.04f, 0.13f, 1.00f),
+        2.5f
+    );
+
+    const float badgeSz = std::min(36.0f, collapsedPanelBtnRect_.h * 0.58f);
+    drawStarPortalBadge(
+        uiShader,
+        screenW,
+        screenH,
+        collapsedPanelBtnRect_.x + 12.0f + badgeSz * 0.5f,
+        collapsedPanelBtnRect_.y + collapsedPanelBtnRect_.h * 0.5f,
+        badgeSz,
+        glm::vec4(1.00f, 0.88f, 0.42f, 1.00f),
+        glm::vec4(0.56f, 0.84f, 1.00f, 0.95f)
+    );
+
+    RectF textBox{
+        collapsedPanelBtnRect_.x + 16.0f + badgeSz,
+        collapsedPanelBtnRect_.y,
+        std::max(40.0f, collapsedPanelBtnRect_.w - (24.0f + badgeSz)),
+        collapsedPanelBtnRect_.h
+    };
+    drawCenteredText5x7(
+        uiShader,
+        screenW,
+        screenH,
+        "PANEL",
+        textBox,
+        16.0f,
+        glm::vec4(1.00f, 0.96f, 0.78f, 1.00f)
+    );
+}
+
+void MainMenu::renderExpandedPanel(
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    float mx,
+    float my
+) const {
+    const float t = smoothstep01(panelExpandAnim_);
+    if (t <= 0.01f) return;
+
+    const float targetCx = panelRect_.x + panelRect_.w * 0.5f;
+    const float targetCy = panelRect_.y + panelRect_.h * 0.5f;
+    const float startCx = collapsedPanelBtnRect_.x + collapsedPanelBtnRect_.w * 0.5f;
+    const float startCy = collapsedPanelBtnRect_.y + collapsedPanelBtnRect_.h * 0.5f;
+
+    const float curW = lerpF(collapsedPanelBtnRect_.w, panelRect_.w, t);
+    const float curH = lerpF(collapsedPanelBtnRect_.h, panelRect_.h, t);
+    const float curX = lerpF(startCx, targetCx, t) - curW * 0.5f;
+    const float curY = lerpF(startCy, targetCy, t) - curH * 0.5f;
+
+    const RectF animRect{curX, curY, curW, curH};
+    const glm::vec4 silverBorder(0.76f, 0.84f, 0.96f, 0.95f * t);
+    const glm::vec4 panelFill(0.08f, 0.11f, 0.24f, 0.96f * t);
+    const glm::vec4 inkOutline(0.06f, 0.04f, 0.13f, t);
+
+    drawFrameBox(uiShader, screenW, screenH, animRect, panelFill, silverBorder, inkOutline, 2.5f);
+
+    if (t < 0.72f) return;
+
+    // أزرار التبويبات الأربعة (INFO, NEWS, HELP, MAPS)
+    for (int i = 0; i < 4; ++i) {
+        bool isAct = (static_cast<int>(activeTab_) == i);
+        bool isHov = contains(tabRects_[i], mx, my);
+        drawFrameBox(
+            uiShader,
+            screenW,
+            screenH,
+            tabRects_[i],
+            isAct ? glm::vec4(0.24f, 0.16f, 0.46f, 0.98f) : (isHov ? glm::vec4(0.16f, 0.22f, 0.38f, 0.96f) : glm::vec4(0.10f, 0.14f, 0.28f, 0.95f)),
+            isAct ? glm::vec4(1.00f, 0.86f, 0.42f, 1.00f) : silverBorder,
+            inkOutline,
+            isAct ? 2.5f : 1.5f
+        );
+        drawTabSymbol(uiShader, screenW, screenH, tabRects_[i], static_cast<Tab>(i), isAct);
+    }
+
+    // زر طيّ اللوحة (—) لإعادتها إلى زر PANEL
+    bool colHov = contains(collapseBtnRect_, mx, my);
+    drawFrameBox(
+        uiShader,
+        screenW,
+        screenH,
+        collapseBtnRect_,
+        colHov ? glm::vec4(0.22f, 0.28f, 0.46f, 0.98f) : glm::vec4(0.10f, 0.14f, 0.28f, 0.95f),
+        glm::vec4(1.00f, 0.86f, 0.42f, 0.95f),
+        inkOutline,
+        2.0f
+    );
+    drawCenteredText5x7(uiShader, screenW, screenH, "-", collapseBtnRect_, 16.0f, glm::vec4(1.00f, 0.94f, 0.72f, 1.00f));
+
+    // زر خروج صغير أنيق في الزاوية العلوية اليمنى
+    bool exitHov = contains(exitCornerRect_, mx, my);
+    drawFrameBox(
+        uiShader,
+        screenW,
+        screenH,
+        exitCornerRect_,
+        exitHov ? glm::vec4(0.72f, 0.18f, 0.26f, 0.98f) : glm::vec4(0.22f, 0.10f, 0.18f, 0.96f),
+        exitHov ? glm::vec4(1.00f, 0.62f, 0.66f, 1.00f) : glm::vec4(0.96f, 0.56f, 0.60f, 0.95f),
+        inkOutline,
+        2.0f
+    );
+    drawExitDoorIcon(uiShader, screenW, screenH, exitCornerRect_, glm::vec4(1.00f, 0.96f, 0.96f, 1.00f));
+
+    // محتوى التبويب النشط
+    renderActiveTabContent(uiShader, screenW, screenH, mx, my);
+
+    // زر بدء اللعب الكبير في أسفل اللوحة
+    bool startHov = contains(startBtnRect_, mx, my);
+    drawFrameBox(
+        uiShader,
+        screenW,
+        screenH,
+        startBtnRect_,
+        startHov ? glm::vec4(0.22f, 0.68f, 0.42f, 1.00f) : glm::vec4(0.14f, 0.50f, 0.30f, 0.98f),
+        glm::vec4(0.66f, 1.00f, 0.78f, 1.00f),
+        inkOutline,
+        2.5f
+    );
+    drawPlayIcon(uiShader, screenW, screenH, startBtnRect_, glm::vec4(1.00f, 1.00f, 0.96f, 1.00f));
+    drawText5x7(
+        uiShader,
+        screenW,
+        screenH,
+        "PLAY",
+        startBtnRect_.x + startBtnRect_.w * 0.45f,
+        startBtnRect_.y + (startBtnRect_.h - 14.0f) * 0.5f,
+        18.0f,
+        glm::vec4(1.00f, 1.00f, 0.96f, 1.00f),
+        startBtnRect_.w * 0.48f,
+        2.0f
+    );
 }
 
 void MainMenu::renderActiveTabContent(
@@ -1269,61 +1520,72 @@ void MainMenu::renderActiveTabContent(
     float mx,
     float my
 ) const {
-    const glm::vec4 silverBorder(0.604f, 0.643f, 0.698f, 0.90f);
-    const glm::vec4 brightText(0.92f, 0.95f, 1.00f, 0.98f);
-    const glm::vec4 mainText(0.81f, 0.84f, 0.88f, 0.95f);
-    const glm::vec4 dimText(0.604f, 0.643f, 0.698f, 0.90f);
-    const glm::vec4 accentGold(0.98f, 0.84f, 0.46f, 0.98f);
+    const glm::vec4 cardFill(0.12f, 0.16f, 0.34f, 0.96f);
+    const glm::vec4 cardBorder(0.66f, 0.84f, 1.00f, 0.95f);
+    const glm::vec4 inkOutline(0.06f, 0.04f, 0.13f, 1.00f);
 
-    drawFrameBox(
-        uiShader,
-        screenW,
-        screenH,
-        contentBoxRect_,
-        glm::vec4(0.035f, 0.045f, 0.075f, 0.92f),
-        glm::vec4(0.36f, 0.40f, 0.46f, 0.65f),
-        1.0f
-    );
+    const glm::vec4 titleGold(1.00f, 0.90f, 0.46f, 1.00f);
+    const glm::vec4 brightText(1.00f, 1.00f, 1.00f, 1.00f);
+    const glm::vec4 mainText(0.86f, 0.93f, 1.00f, 0.98f);
+    const glm::vec4 accentAqua(0.45f, 0.96f, 0.90f, 1.00f);
 
-    const float bx = contentBoxRect_.x + 8.0f;
-    const float by = contentBoxRect_.y + 7.0f;
-    const float bw = std::max(60.0f, contentBoxRect_.w - 16.0f);
-    const float titleSz = 14.0f;
-    const float bodySz = 11.0f;
-    const float lineStep = 14.0f;
+    drawFrameBox(uiShader, screenW, screenH, contentBoxRect_, cardFill, cardBorder, inkOutline, 2.0f);
+
+    const float bx = contentBoxRect_.x + 10.0f;
+    const float by = contentBoxRect_.y + 9.0f;
+    const float bw = std::max(80.0f, contentBoxRect_.w - 20.0f);
+
+    // حجم خط مضاعف ومقروء بوضوح (18 للعناوين و 14 للنصوص)
+    const float titleSz = 18.0f;
+    const float bodySz = 14.0f;
+    const float titleH = std::max(14.0f, std::floor(titleSz / 7.0f) * 7.0f);
+    const float bodyH = std::max(14.0f, std::floor(bodySz / 7.0f) * 7.0f);
 
     if (activeTab_ == Tab::Info) {
-        drawText5x7(uiShader, screenW, screenH, "OCLOCK'S BLOCK", bx, by, titleSz, accentGold, bw);
-        drawText5x7(uiShader, screenW, screenH, "VERSION: V0.1.1-ALPHA", bx, by + lineStep * 1.25f, bodySz, brightText, bw);
-        drawText5x7(uiShader, screenW, screenH, "ENGINE: C++17 / GLES 3.0", bx, by + lineStep * 2.25f, bodySz, dimText, bw);
-        drawText5x7(uiShader, screenW, screenH, "VOXEL WORLD & MICRO-VOXELS", bx, by + lineStep * 3.45f, bodySz, mainText, bw);
-        drawText5x7(uiShader, screenW, screenH, "DYNAMIC SKY & SUN LIGHTING", bx, by + lineStep * 4.45f, bodySz, mainText, bw);
-        drawText5x7(uiShader, screenW, screenH, "ANDROID & DESKTOP READY", bx, by + lineStep * 5.45f, bodySz, dimText, bw);
+        float y = by;
+        drawText5x7(uiShader, screenW, screenH, "OCLOCK'S BLOCK", bx, y, titleSz, titleGold, bw, 1.5f);
+        y += titleH + 7.0f;
+        drawText5x7(uiShader, screenW, screenH, "VER: V0.1.1-ALPHA", bx, y, bodySz, brightText, bw, 1.5f);
+        y += bodyH + 5.0f;
+        drawText5x7(uiShader, screenW, screenH, "CPP17 / GLES 3.0", bx, y, bodySz, accentAqua, bw, 1.5f);
+        y += bodyH + 6.0f;
+        drawText5x7(uiShader, screenW, screenH, "PIXEL VOXEL WORLD", bx, y, bodySz, mainText, bw, 1.5f);
+        y += bodyH + 5.0f;
+        drawText5x7(uiShader, screenW, screenH, "SUN & SKY ENGINE", bx, y, bodySz, mainText, bw, 1.5f);
     } else if (activeTab_ == Tab::Updates) {
-        drawText5x7(uiShader, screenW, screenH, "V0.1.1-ALPHA (LATEST)", bx, by, titleSz, accentGold, bw);
-        drawText5x7(uiShader, screenW, screenH, "- ASTRAL WATCH MAIN MENU", bx, by + lineStep * 1.2f, bodySz, brightText, bw);
-        drawText5x7(uiShader, screenW, screenH, "- CUSTOM SEEDS & HUD LAYOUT", bx, by + lineStep * 2.15f, bodySz, mainText, bw);
-        drawText5x7(uiShader, screenW, screenH, "V0.1.0-ALPHA (CORE)", bx, by + lineStep * 3.35f, titleSz, brightText, bw);
-        drawText5x7(uiShader, screenW, screenH, "- FACE CULLING & INVENTORY", bx, by + lineStep * 4.55f, bodySz, mainText, bw);
-        drawText5x7(uiShader, screenW, screenH, "- DDA RAYCAST & BEDROCK", bx, by + lineStep * 5.50f, bodySz, dimText, bw);
+        float y = by;
+        drawText5x7(uiShader, screenW, screenH, "V0.1.1-ALPHA NEW", bx, y, titleSz, titleGold, bw, 1.5f);
+        y += titleH + 6.0f;
+        drawText5x7(uiShader, screenW, screenH, "- PIXEL WATCH UI", bx, y, bodySz, brightText, bw, 1.5f);
+        y += bodyH + 5.0f;
+        drawText5x7(uiShader, screenW, screenH, "- CUSTOM SEEDS", bx, y, bodySz, accentAqua, bw, 1.5f);
+        y += bodyH + 7.0f;
+        drawText5x7(uiShader, screenW, screenH, "V0.1.0-ALPHA CORE", bx, y, titleSz, titleGold, bw, 1.5f);
+        y += titleH + 6.0f;
+        drawText5x7(uiShader, screenW, screenH, "- CULLING & BAG", bx, y, bodySz, mainText, bw, 1.5f);
     } else if (activeTab_ == Tab::Help) {
-        drawText5x7(uiShader, screenW, screenH, "CONTROLS & GUIDE", bx, by, titleSz, accentGold, bw);
-        drawText5x7(uiShader, screenW, screenH, "WASD + SPACE : MOVE & JUMP", bx, by + lineStep * 1.2f, bodySz, brightText, bw);
-        drawText5x7(uiShader, screenW, screenH, "LMB / RMB : BREAK & PLACE", bx, by + lineStep * 2.15f, bodySz, mainText, bw);
-        drawText5x7(uiShader, screenW, screenH, "1-9 / WHEEL : HOTBAR SLOTS", bx, by + lineStep * 3.10f, bodySz, mainText, bw);
-        drawText5x7(uiShader, screenW, screenH, "E : BAG   F1 : VIEW   ESC : PAUSE", bx, by + lineStep * 4.05f, bodySz, dimText, bw);
-        drawText5x7(uiShader, screenW, screenH, "TOUCH : DRAG AIM & HUD BUTTONS", bx, by + lineStep * 5.05f, bodySz, brightText, bw);
+        float y = by;
+        drawText5x7(uiShader, screenW, screenH, "CONTROLS GUIDE", bx, y, titleSz, titleGold, bw, 1.5f);
+        y += titleH + 7.0f;
+        drawText5x7(uiShader, screenW, screenH, "WASD + SPACE: MOVE", bx, y, bodySz, brightText, bw, 1.5f);
+        y += bodyH + 5.0f;
+        drawText5x7(uiShader, screenW, screenH, "LMB / RMB: DIG/PUT", bx, y, bodySz, accentAqua, bw, 1.5f);
+        y += bodyH + 5.0f;
+        drawText5x7(uiShader, screenW, screenH, "1-9 E F1 ESC: KEYS", bx, y, bodySz, mainText, bw, 1.5f);
+        y += bodyH + 5.0f;
+        drawText5x7(uiShader, screenW, screenH, "TOUCH: DRAG & HUD", bx, y, bodySz, brightText, bw, 1.5f);
     } else {
-        // تبويب العوالم (Worlds): خانة الاسم + RENAME + أدوات + قائمة العوالم بأسمائها وبذورها
+        // تبويب العوالم (WORLDS): خانة الاسم + RENAME + أدوات + قائمة العوالم بأسمائها وبذورها
         bool inputHov = contains(nameInputRect_, mx, my);
         drawFrameBox(
             uiShader,
             screenW,
             screenH,
             nameInputRect_,
-            editingName_ ? glm::vec4(0.11f, 0.16f, 0.25f, 0.98f) : (inputHov ? glm::vec4(0.08f, 0.11f, 0.17f, 0.95f) : glm::vec4(0.043f, 0.055f, 0.090f, 0.94f)),
-            editingName_ ? accentGold : silverBorder,
-            editingName_ ? 2.0f : 1.5f
+            editingName_ ? glm::vec4(0.18f, 0.26f, 0.46f, 1.00f) : (inputHov ? glm::vec4(0.15f, 0.21f, 0.38f, 0.98f) : glm::vec4(0.09f, 0.13f, 0.26f, 0.98f)),
+            editingName_ ? titleGold : cardBorder,
+            inkOutline,
+            editingName_ ? 2.5f : 2.0f
         );
         std::string shownInput = draftWorldName_ + (editingName_ ? "_" : "");
         drawText5x7(
@@ -1331,11 +1593,12 @@ void MainMenu::renderActiveTabContent(
             screenW,
             screenH,
             shownInput,
-            nameInputRect_.x + 6.0f,
-            nameInputRect_.y + (nameInputRect_.h - 7.0f) * 0.5f,
-            11.0f,
-            editingName_ ? accentGold : brightText,
-            nameInputRect_.w - 12.0f
+            nameInputRect_.x + 8.0f,
+            nameInputRect_.y + (nameInputRect_.h - bodyH) * 0.5f,
+            bodySz,
+            editingName_ ? titleGold : brightText,
+            nameInputRect_.w - 14.0f,
+            1.5f
         );
 
         bool renHov = contains(renameBtnRect_, mx, my);
@@ -1344,11 +1607,12 @@ void MainMenu::renderActiveTabContent(
             screenW,
             screenH,
             renameBtnRect_,
-            renHov ? glm::vec4(0.14f, 0.20f, 0.30f, 0.98f) : glm::vec4(0.05f, 0.07f, 0.11f, 0.95f),
-            silverBorder,
-            1.5f
+            renHov ? glm::vec4(0.24f, 0.34f, 0.56f, 1.00f) : glm::vec4(0.14f, 0.20f, 0.38f, 0.98f),
+            accentAqua,
+            inkOutline,
+            2.0f
         );
-        drawCenteredText5x7(uiShader, screenW, screenH, "RENAME", renameBtnRect_, 10.0f, brightText);
+        drawCenteredText5x7(uiShader, screenW, screenH, "RENAME", renameBtnRect_, 14.0f, brightText);
 
         // أزرار + ، حذف ، تمرير أعلى/أسفل
         drawFrameBox(
@@ -1356,9 +1620,10 @@ void MainMenu::renderActiveTabContent(
             screenW,
             screenH,
             createWorldRect_,
-            contains(createWorldRect_, mx, my) ? glm::vec4(0.12f, 0.22f, 0.34f, 0.96f) : glm::vec4(0.043f, 0.055f, 0.090f, 0.94f),
-            silverBorder,
-            1.5f
+            contains(createWorldRect_, mx, my) ? glm::vec4(0.18f, 0.52f, 0.36f, 1.00f) : glm::vec4(0.12f, 0.34f, 0.24f, 0.98f),
+            glm::vec4(0.58f, 1.00f, 0.74f, 1.00f),
+            inkOutline,
+            2.0f
         );
         drawPlusIcon(uiShader, screenW, screenH, createWorldRect_, brightText);
 
@@ -1367,20 +1632,22 @@ void MainMenu::renderActiveTabContent(
             screenW,
             screenH,
             deleteWorldRect_,
-            contains(deleteWorldRect_, mx, my) ? glm::vec4(0.45f, 0.14f, 0.18f, 0.96f) : glm::vec4(0.043f, 0.055f, 0.090f, 0.94f),
-            silverBorder,
-            1.5f
+            contains(deleteWorldRect_, mx, my) ? glm::vec4(0.68f, 0.18f, 0.26f, 1.00f) : glm::vec4(0.42f, 0.12f, 0.18f, 0.98f),
+            glm::vec4(1.00f, 0.58f, 0.62f, 1.00f),
+            inkOutline,
+            2.0f
         );
-        drawTrashIcon(uiShader, screenW, screenH, deleteWorldRect_, mainText);
+        drawTrashIcon(uiShader, screenW, screenH, deleteWorldRect_, brightText);
 
         drawFrameBox(
             uiShader,
             screenW,
             screenH,
             scrollUpRect_,
-            contains(scrollUpRect_, mx, my) ? glm::vec4(0.11f, 0.14f, 0.22f, 0.96f) : glm::vec4(0.043f, 0.055f, 0.090f, 0.94f),
-            silverBorder,
-            1.5f
+            contains(scrollUpRect_, mx, my) ? glm::vec4(0.20f, 0.26f, 0.44f, 1.00f) : glm::vec4(0.12f, 0.16f, 0.32f, 0.98f),
+            cardBorder,
+            inkOutline,
+            2.0f
         );
         drawChevronIcon(uiShader, screenW, screenH, scrollUpRect_, true, brightText);
 
@@ -1389,9 +1656,10 @@ void MainMenu::renderActiveTabContent(
             screenW,
             screenH,
             scrollDownRect_,
-            contains(scrollDownRect_, mx, my) ? glm::vec4(0.11f, 0.14f, 0.22f, 0.96f) : glm::vec4(0.043f, 0.055f, 0.090f, 0.94f),
-            silverBorder,
-            1.5f
+            contains(scrollDownRect_, mx, my) ? glm::vec4(0.20f, 0.26f, 0.44f, 1.00f) : glm::vec4(0.12f, 0.16f, 0.32f, 0.98f),
+            cardBorder,
+            inkOutline,
+            2.0f
         );
         drawChevronIcon(uiShader, screenW, screenH, scrollDownRect_, false, brightText);
 
@@ -1408,15 +1676,16 @@ void MainMenu::renderActiveTabContent(
                     screenW,
                     screenH,
                     rect,
-                    isSel ? glm::vec4(0.10f, 0.22f, 0.19f, 0.96f) : (isHov ? glm::vec4(0.09f, 0.12f, 0.19f, 0.95f) : glm::vec4(0.043f, 0.055f, 0.090f, 0.92f)),
-                    isSel ? glm::vec4(0.35f, 0.90f, 0.60f, 0.98f) : silverBorder,
-                    isSel ? 2.0f : 1.5f
+                    isSel ? glm::vec4(0.14f, 0.38f, 0.30f, 1.00f) : (isHov ? glm::vec4(0.16f, 0.22f, 0.40f, 0.98f) : glm::vec4(0.09f, 0.13f, 0.27f, 0.96f)),
+                    isSel ? glm::vec4(0.54f, 1.00f, 0.72f, 1.00f) : cardBorder,
+                    inkOutline,
+                    isSel ? 2.5f : 2.0f
                 );
                 drawSeedBars(uiShader, screenW, screenH, rect, worlds_[idx].seed, isSel);
 
-                float barAreaW = std::max(16.0f, rect.w * 0.16f) + 10.0f;
+                float barAreaW = std::max(15.0f, rect.w * 0.14f) + 10.0f;
                 float tx = rect.x + barAreaW;
-                float ty = rect.y + (rect.h - 7.0f) * 0.5f;
+                float ty = rect.y + (rect.h - bodyH) * 0.5f;
                 std::string label = worlds_[idx].name + " #" + std::to_string(worlds_[idx].seed);
                 drawText5x7(
                     uiShader,
@@ -1425,9 +1694,10 @@ void MainMenu::renderActiveTabContent(
                     label,
                     tx,
                     ty,
-                    11.0f,
-                    isSel ? brightText : mainText,
-                    std::max(24.0f, rect.x + rect.w - tx - 6.0f)
+                    bodySz,
+                    isSel ? titleGold : brightText,
+                    std::max(30.0f, rect.x + rect.w - tx - 8.0f),
+                    1.5f
                 );
             } else {
                 drawFrameBox(
@@ -1435,9 +1705,10 @@ void MainMenu::renderActiveTabContent(
                     screenW,
                     screenH,
                     rect,
-                    glm::vec4(0.03f, 0.04f, 0.065f, 0.55f),
-                    glm::vec4(0.36f, 0.40f, 0.46f, 0.45f),
-                    1.0f
+                    glm::vec4(0.07f, 0.10f, 0.20f, 0.65f),
+                    glm::vec4(0.45f, 0.56f, 0.74f, 0.55f),
+                    inkOutline,
+                    1.5f
                 );
             }
         }
@@ -1470,27 +1741,38 @@ void MainMenu::render(
     const float fh = static_cast<float>(screenH);
     const float mx = static_cast<float>(mouseX);
     const float my = static_cast<float>(mouseY);
+    const float glow = launchActive_ ? launchGlow_ : 0.0f;
 
-    // خلفية كونية داكنة مع نجوم متلألئة تملأ الشاشة
-    drawQuad(uiShader, screenW, screenH, 0.0f, 0.0f, fw, fh, glm::vec4(0.024f, 0.039f, 0.071f, 1.0f));
+    // خلفية كونية مشرقة ذات عمق أزرق وبنفسجي مع نجوم متلألئة تملأ الشاشة
+    glm::vec4 bgCol = glm::vec4(
+        lerpF(0.055f, 0.24f, glow),
+        lerpF(0.075f, 0.22f, glow),
+        lerpF(0.185f, 0.46f, glow),
+        1.0f
+    );
+    drawQuad(uiShader, screenW, screenH, 0.0f, 0.0f, fw, fh, bgCol);
+
     for (size_t i = 0; i < bgStars_.size(); ++i) {
         const BgStar& st = bgStars_[i];
-        float twinkle = 0.45f + 0.55f * std::sin(elapsedSec_ * 1.8f + static_cast<float>(i) * 0.9f);
-        float sz = static_cast<float>(st.size) * 2.0f;
-        drawQuad(
-            uiShader,
-            screenW,
-            screenH,
-            st.nx * fw,
-            st.ny * fh,
-            sz,
-            sz,
-            glm::vec4(0.72f, 0.82f, 0.96f, 0.75f * twinkle)
+        float twinkle = 0.55f + 0.45f * std::sin(elapsedSec_ * 2.4f + static_cast<float>(i) * 0.9f);
+        float sz = static_cast<float>(st.size) * (1.0f + glow * 0.75f);
+        glm::vec4 starC = glm::vec4(
+            lerpF(0.82f, 1.00f, glow),
+            lerpF(0.90f, 0.96f, glow),
+            1.00f,
+            std::min(1.0f, (0.75f + glow * 0.25f) * twinkle)
         );
+        drawQuad(uiShader, screenW, screenH, st.nx * fw, st.ny * fh, sz, sz, starC);
     }
 
-    // قوس الساعة الفلكية العملاق على اليسار
+    // قوس الساعة الفلكية العملاق على اليسار مع توهج متصاعد عند بدء اللعب
     const float watchBox = watchR_ * 2.0f;
+    glm::vec4 watchTint(
+        1.0f + glow * 0.45f,
+        1.0f + glow * 0.35f,
+        1.0f + glow * 0.20f,
+        1.0f
+    );
     drawTexturedQuad(
         uiShader,
         screenW,
@@ -1500,7 +1782,7 @@ void MainMenu::render(
         watchCy_ - watchR_,
         watchBox,
         watchBox,
-        glm::vec4(1.0f, 1.0f, 1.0f, 1.0f)
+        watchTint
     );
 
     // نجوم متلألئة داخل ميناء الساعة
@@ -1509,10 +1791,13 @@ void MainMenu::render(
         float sx = watchCx_ + sp.ux * dialR_ * 0.90f;
         float sy = watchCy_ + sp.uy * dialR_ * 0.90f;
         if (std::hypot(sx - watchCx_, sy - watchCy_) < dialR_ - 3.0f) {
-            float twinkle = 0.55f + 0.45f * std::sin(elapsedSec_ * 2.5f + static_cast<float>(i) * 0.7f);
+            float twinkle = 0.60f + 0.40f * std::sin(elapsedSec_ * 3.0f + static_cast<float>(i) * 0.7f);
             glm::vec4 c = sp.color;
-            c.a *= twinkle;
-            float sz = static_cast<float>(sp.size) * 2.0f;
+            c.r = std::min(1.0f, c.r + glow * 0.35f);
+            c.g = std::min(1.0f, c.g + glow * 0.30f);
+            c.b = std::min(1.0f, c.b + glow * 0.20f);
+            c.a = std::min(1.0f, (c.a + glow * 0.35f) * twinkle);
+            float sz = static_cast<float>(sp.size) * (1.0f + glow * 0.8f);
             drawQuad(uiShader, screenW, screenH, sx - sz * 0.5f, sy - sz * 0.5f, sz, sz, c);
         }
     }
@@ -1528,7 +1813,7 @@ void MainMenu::render(
         subCy_ - subBox * 0.5f,
         subBox,
         subBox,
-        glm::vec4(1.0f, 1.0f, 1.0f, 1.0f)
+        watchTint
     );
     drawMinecraftArrow(
         uiShader,
@@ -1538,77 +1823,37 @@ void MainMenu::render(
         subCy_,
         pointerRad_,
         subR_,
-        glm::vec4(0.98f, 0.84f, 0.46f, 1.0f),
-        glm::vec4(1.00f, 0.98f, 0.86f, 0.95f)
+        glm::vec4(1.00f, 0.88f, 0.42f, 1.0f),
+        glm::vec4(1.00f, 0.99f, 0.90f, 1.0f)
     );
 
     // عقارب الساعة الكبيرة (نسبة 1:12)
     float initHourRad = glm::radians(-115.0f) + elapsedSec_ * 0.08f;
     float minuteRad = initHourRad + elapsedSec_ * 0.08f * 12.0f;
-    drawRotatedNeedle(uiShader, screenW, screenH, watchCx_, watchCy_, initHourRad, dialR_ * 0.68f, dialR_ * 0.14f, 2.2f, glm::vec4(1.0f, 0.94f, 0.68f, 0.96f));
-    drawRotatedNeedle(uiShader, screenW, screenH, watchCx_, watchCy_, minuteRad, dialR_ * 0.88f, dialR_ * 0.12f, 1.5f, glm::vec4(1.0f, 0.97f, 0.80f, 0.98f));
-    drawQuad(uiShader, screenW, screenH, watchCx_ - 4.0f, watchCy_ - 4.0f, 8.0f, 8.0f, glm::vec4(1.0f, 0.95f, 0.72f, 1.0f));
+    drawRotatedNeedle(uiShader, screenW, screenH, watchCx_, watchCy_, initHourRad, dialR_ * 0.68f, dialR_ * 0.14f, 2.4f, glm::vec4(1.0f, 0.95f, 0.64f, 1.0f));
+    drawRotatedNeedle(uiShader, screenW, screenH, watchCx_, watchCy_, minuteRad, dialR_ * 0.88f, dialR_ * 0.12f, 1.6f, glm::vec4(1.0f, 0.98f, 0.82f, 1.0f));
+    drawQuad(uiShader, screenW, screenH, watchCx_ - 4.5f, watchCy_ - 4.5f, 9.0f, 9.0f, glm::vec4(1.0f, 0.96f, 0.68f, 1.0f));
 
-    // لوحة اليمين: إطار أسود وحدود فضية باهتة (#9aa4b2)
-    const glm::vec4 silverBorder(0.604f, 0.643f, 0.698f, 0.90f);
-    const glm::vec4 darkPanel(0.027f, 0.035f, 0.059f, 0.94f);
-    drawFrameBox(uiShader, screenW, screenH, panelRect_, darkPanel, silverBorder, 2.0f);
+    // عرض إما زر PANEL المطوي في منتصف اليمين أو اللوحة الموسّعة
+    if (panelExpandAnim_ < 0.04f) {
+        renderCollapsedPanelButton(uiShader, screenW, screenH, mx, my);
+    } else {
+        renderExpandedPanel(uiShader, screenW, screenH, mx, my);
+    }
 
-    // أزرار التبويبات الأربعة في الأعلى
-    for (int i = 0; i < 4; ++i) {
-        bool isAct = (static_cast<int>(activeTab_) == i);
-        bool isHov = contains(tabRects_[i], mx, my);
-        drawFrameBox(
+    // طبقة توهج خلابة تغمر الشاشة تدريجياً خلال مشهد الدخول للعالم (0.9s)
+    if (launchActive_ && glow > 0.0f) {
+        drawQuad(
             uiShader,
             screenW,
             screenH,
-            tabRects_[i],
-            isAct ? glm::vec4(0.11f, 0.14f, 0.22f, 0.98f) : (isHov ? glm::vec4(0.08f, 0.10f, 0.16f, 0.95f) : glm::vec4(0.043f, 0.055f, 0.090f, 0.94f)),
-            isAct ? glm::vec4(0.89f, 0.91f, 0.94f, 0.98f) : silverBorder,
-            isAct ? 2.0f : 1.5f
+            0.0f,
+            0.0f,
+            fw,
+            fh,
+            glm::vec4(1.00f, 0.94f, 0.72f, glow * 0.72f)
         );
-        drawTabSymbol(uiShader, screenW, screenH, tabRects_[i], static_cast<Tab>(i), isAct);
     }
-
-    // زر خروج صغير أنيق في الزاوية العلوية اليمنى للوحة
-    bool exitHov = contains(exitCornerRect_, mx, my);
-    drawFrameBox(
-        uiShader,
-        screenW,
-        screenH,
-        exitCornerRect_,
-        exitHov ? glm::vec4(0.55f, 0.15f, 0.20f, 0.96f) : glm::vec4(0.05f, 0.06f, 0.10f, 0.95f),
-        exitHov ? glm::vec4(0.98f, 0.50f, 0.55f, 0.98f) : silverBorder,
-        1.5f
-    );
-    drawExitDoorIcon(uiShader, screenW, screenH, exitCornerRect_, glm::vec4(0.92f, 0.94f, 0.98f, 0.96f));
-
-    // محتوى التبويب النشط
-    renderActiveTabContent(uiShader, screenW, screenH, mx, my);
-
-    // زر بدء اللعب الكبير في أسفل اللوحة
-    bool startHov = contains(startBtnRect_, mx, my);
-    drawFrameBox(
-        uiShader,
-        screenW,
-        screenH,
-        startBtnRect_,
-        startHov ? glm::vec4(0.16f, 0.52f, 0.34f, 0.98f) : glm::vec4(0.11f, 0.38f, 0.25f, 0.96f),
-        glm::vec4(0.45f, 0.95f, 0.66f, 0.98f),
-        2.0f
-    );
-    drawPlayIcon(uiShader, screenW, screenH, startBtnRect_, glm::vec4(0.96f, 1.00f, 0.98f, 1.00f));
-    drawText5x7(
-        uiShader,
-        screenW,
-        screenH,
-        "PLAY",
-        startBtnRect_.x + startBtnRect_.w * 0.58f,
-        startBtnRect_.y + (startBtnRect_.h - 7.0f) * 0.5f,
-        14.0f,
-        glm::vec4(0.96f, 1.00f, 0.98f, 1.00f),
-        startBtnRect_.w * 0.36f
-    );
 
     if (!blendWasEnabled) glDisable(GL_BLEND);
     if (depthWasEnabled) glEnable(GL_DEPTH_TEST);

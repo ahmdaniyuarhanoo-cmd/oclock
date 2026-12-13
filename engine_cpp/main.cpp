@@ -554,7 +554,10 @@ int main(int argc, char** argv) {
                                 pauseMenu.setOpen(false);
                                 syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
                             } else if (act == PauseMenu::Action::Exit) {
-                                running = false;
+                                pauseMenu.setOpen(false);
+                                inventory.setOpen(false);
+                                gameState = GameState::MainMenu;
+                                syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
                             }
                         }
                         break;
@@ -782,13 +785,15 @@ int main(int argc, char** argv) {
             0,
             static_cast<int>(std::floor(playerPos.z / CELL_SIZE))
         );
-        if (terrainDirty || curCell.x != lastChunkCenter.x || curCell.z != lastChunkCenter.z) {
+        if (terrainDirty ||
+            std::abs(curCell.x - lastChunkCenter.x) >= 4 ||
+            std::abs(curCell.z - lastChunkCenter.z) >= 4) {
             world.rebuildTerrainAround(terrainMesh, playerPos);
             lastChunkCenter = curCell;
             terrainDirty = false;
         }
 
-        glm::mat4 proj = glm::perspective(glm::radians(60.0f), static_cast<float>(winW) / winH, 0.1f, VIEW_DISTANCE * 4.0f);
+        glm::mat4 proj = glm::perspective(glm::radians(60.0f), static_cast<float>(winW) / winH, 0.1f, VIEW_DISTANCE * 6.0f);
         aimDir = glm::normalize(camForward * std::cos(lookPitch) - glm::vec3(0, 1, 0) * std::sin(lookPitch));
         eyeOrigin = playerPos + glm::vec3(0.0f, 0.35f, 0.0f);
 
@@ -839,7 +844,7 @@ int main(int argc, char** argv) {
         voxelShader.setInt("uAtlas", 0);
         voxelShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z);
         voxelShader.setVec3("uHorizonColor", HORIZON_COLOR.r, HORIZON_COLOR.g, HORIZON_COLOR.b);
-        voxelShader.setFloat("uFogDensity", 0.045f);
+        voxelShader.setFloat("uFogDensity", 0.026f);
         voxelShader.setMat4("uView", glm::value_ptr(view));
         voxelShader.setMat4("uProj", glm::value_ptr(proj));
 

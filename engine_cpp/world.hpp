@@ -17,7 +17,9 @@
 
 constexpr int CUBE_SIDE_COUNT = 1000;
 constexpr float CELL_SIZE = 1.0f;
-constexpr float VIEW_CHUNKS = 14.0f;
+constexpr int BUILD_HEIGHT_ABOVE_SURFACE = 160;
+constexpr int DEPTH_BELOW_SURFACE = 32;
+constexpr float VIEW_CHUNKS = 20.0f;
 constexpr float VIEW_DISTANCE = VIEW_CHUNKS * CELL_SIZE;
 
 constexpr glm::vec3 HORIZON_COLOR(0.68f, 0.86f, 0.98f);
@@ -93,6 +95,10 @@ public:
     bool initTextures();
     GLuint atlasTexture() const { return atlasTex_; }
     float halfExtent() const { return halfExtent_; }
+
+    int baseSurfaceY() const;
+    int minWorldY() const;
+    int maxWorldY() const;
 
     int terrainSurfaceY(int gx, int gz) const;
     BlockType getBlockAt(int gx, int gy, int gz) const;

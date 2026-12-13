@@ -222,6 +222,18 @@ World::~World() {
     }
 }
 
+int World::baseSurfaceY() const {
+    return static_cast<int>(std::round(halfExtent_));
+}
+
+int World::minWorldY() const {
+    return baseSurfaceY() - DEPTH_BELOW_SURFACE;
+}
+
+int World::maxWorldY() const {
+    return baseSurfaceY() + BUILD_HEIGHT_ABOVE_SURFACE;
+}
+
 // أطلس 128x128 مقسم إلى 4x4 خلايا بكسلية (كل خلية 32x32 بكسل حاد)
 bool World::initTextures() {
     constexpr int atlasW = 128;
@@ -282,7 +294,7 @@ bool World::initTextures() {
     paintTile(0, 1, 56,  196, 235, 3); // Crystal
     paintTile(1, 1, 68,  84,  118, 0); // MicroCore
 
-    // خلية (2, 1): Bedrock أبيض مموج بكسلي (أبيض، رمادي فاتح، لؤلؤي بنمط متموج)
+    // خلية (2, 1): Bedrock أبيض مموج بكسلي
     {
         int ox = 2 * tilePx;
         int oy = 1 * tilePx;
@@ -290,13 +302,12 @@ bool World::initTextures() {
             for (int x = 0; x < tilePx; ++x) {
                 float wave1 = std::sin(x * 0.42f + std::cos(y * 0.35f) * 1.6f);
                 float wave2 = std::cos((x + y) * 0.28f);
-                float ripple = (wave1 * 0.65f + wave2 * 0.35f); // تقريباً [-1, 1]
+                float ripple = (wave1 * 0.65f + wave2 * 0.35f);
 
                 uint32_t h = static_cast<uint32_t>((ox + x) * 374761393u + (oy + y) * 668265263u);
                 h = (h ^ (h >> 13)) * 1274126177u;
                 int micro = static_cast<int>((h >> 29) & 1u) * 6 - 3;
 
-                // تدرجات من الرمادي اللؤلؤي الفاتح (214) إلى الأبيض النقي (252)
                 int baseTone = static_cast<int>(235.0f + ripple * 17.0f) + micro;
                 int r = baseTone;
                 int g = baseTone + 2;
@@ -317,10 +328,13 @@ bool World::initTextures() {
         }
     }
 
-    glGenTextures(1, &atlasTex_);
+    if (atlasTex_ == 0) {
+        glGenTextures(1, &atlasTex_);
+    }
     glBindTexture(GL_TEXTURE_2D, atlasTex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, atlasW, atlasH, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -356,7 +370,7 @@ int World::terrainSurfaceY(int gx, int gz) const {
     float wz = gz * CELL_SIZE;
     float nVal = perlin_.fbm(wx * 0.035f, wz * 0.035f, 4);
     int hOffset = static_cast<int>(std::round(nVal * 4.0f));
-    return static_cast<int>(std::round(halfExtent_)) + hOffset;
+    return baseSurfaceY() + hOffset;
 }
 
 BlockType World::getBlockAt(int gx, int gy, int gz) const {
@@ -368,6 +382,10 @@ BlockType World::getBlockAt(int gx, int gy, int gz) const {
     if (broken_.find(key) != broken_.end()) {
         return BlockType::Air;
     }
+    if (gy < minWorldY() || gy > maxWorldY()) {
+        return BlockType::Air;
+    }
+
     int surfY = terrainSurfaceY(gx, gz);
     if (gy == surfY) {
         return BlockType::Grass;
@@ -417,6 +435,7 @@ bool World::intersects(const AABB& a, const AABB& b) {
 
 bool World::placeBlock(const glm::ivec3& coord, BlockType type, const AABB& playerBox) {
     if (type == BlockType::Air) return false;
+    if (coord.y < minWorldY() || coord.y > maxWorldY()) return false;
     if (getBlockAt(coord.x, coord.y, coord.z) != BlockType::Air) return false;
 
     if (intersects(makeBlockAABB(coord.x, coord.y, coord.z), playerBox)) {
@@ -636,41 +655,126 @@ void World::appendCube(std::vector<VoxelVertex>& out,
 }
 
 void World::rebuildTerrainAround(DynamicMesh& mesh, const glm::vec3& focusPos) {
-    std::vector<VoxelVertex> verts;
-    int rCells = static_cast<int>(std::ceil(VIEW_DISTANCE / CELL_SIZE));
-    int baseX = static_cast<int>(std::floor(focusPos.x / CELL_SIZE));
-    int baseZ = static_cast<int>(std::floor(focusPos.z / CELL_SIZE));
+    static std::vector<VoxelVertex> verts;
+    verts.clear();
 
-    for (int dz = -rCells; dz <= rCells; ++dz) {
-        for (int dx = -rCells; dx <= rCells; ++dx) {
+    const int baseRadiusCells = static_cast<int>(std::ceil(VIEW_DISTANCE / CELL_SIZE));
+    const int buildRadiusCells = baseRadiusCells + 4;
+    const int baseX = static_cast<int>(std::floor(focusPos.x / CELL_SIZE));
+    const int baseZ = static_cast<int>(std::floor(focusPos.z / CELL_SIZE));
+
+    const int spanXZ = buildRadiusCells * 2 + 1;
+    const size_t expectedVerts = static_cast<size_t>(spanXZ * spanXZ * 12);
+    if (verts.capacity() < expectedVerts) {
+        verts.reserve(expectedVerts);
+    }
+
+    // كاش مؤقت لارتفاع السطح حول مركز البناء لتفادي إعادة حساب perlin_.fbm لنفس العمود
+    const int cachePad = 1;
+    const int cacheSpan = spanXZ + cachePad * 2;
+    const int cacheMinX = baseX - buildRadiusCells - cachePad;
+    const int cacheMinZ = baseZ - buildRadiusCells - cachePad;
+    static std::vector<int> surfaceCache;
+    surfaceCache.resize(static_cast<size_t>(cacheSpan * cacheSpan));
+
+    auto getCachedSurfaceY = [&](int gx, int gz) -> int {
+        int ix = gx - cacheMinX;
+        int iz = gz - cacheMinZ;
+        if (ix >= 0 && ix < cacheSpan && iz >= 0 && iz < cacheSpan) {
+            return surfaceCache[static_cast<size_t>(iz * cacheSpan + ix)];
+        }
+        return terrainSurfaceY(gx, gz);
+    };
+
+    for (int z = 0; z < cacheSpan; ++z) {
+        for (int x = 0; x < cacheSpan; ++x) {
+            surfaceCache[static_cast<size_t>(z * cacheSpan + x)] =
+                terrainSurfaceY(cacheMinX + x, cacheMinZ + z);
+        }
+    }
+
+    auto cachedBlockAt = [&](int gx, int gy, int gz) -> BlockType {
+        auto key = std::make_tuple(gx, gy, gz);
+        auto placedIt = placed_.find(key);
+        if (placedIt != placed_.end()) {
+            return placedIt->second;
+        }
+        if (broken_.find(key) != broken_.end()) {
+            return BlockType::Air;
+        }
+        if (gy < minWorldY() || gy > maxWorldY()) {
+            return BlockType::Air;
+        }
+
+        int surfY = getCachedSurfaceY(gx, gz);
+        if (gy == surfY) {
+            return BlockType::Grass;
+        }
+        if (gy == surfY - 1) {
+            return BlockType::Stone;
+        }
+        if (gy == surfY - 2) {
+            return BlockType::Bedrock;
+        }
+        return BlockType::Air;
+    };
+
+    auto cachedSolidAt = [&](int gx, int gy, int gz) -> bool {
+        return cachedBlockAt(gx, gy, gz) != BlockType::Air;
+    };
+
+    const glm::vec2 uvs[4] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
+    const int idxTri[6] = {0, 1, 2, 0, 2, 3};
+
+    auto appendCulledBlock = [&](int gx, int gy, int gz, BlockType type) {
+        if (type == BlockType::Air) return;
+        glm::vec3 center(gx * CELL_SIZE, gy * CELL_SIZE, gz * CELL_SIZE);
+        for (const auto& f : CUBE_FACES) {
+            if (cachedSolidAt(gx + f.nx, gy + f.ny, gz + f.nz)) {
+                continue;
+            }
+            for (int k = 0; k < 6; ++k) {
+                int vi = idxTri[k];
+                VoxelVertex v{};
+                v.pos = center + f.corners[vi] * CELL_SIZE;
+                v.normal = f.normal;
+                v.uv = tileUV(type, uvs[vi].x, uvs[vi].y);
+                v.ao = std::clamp(f.ao[vi], 0.25f, 1.0f);
+                verts.push_back(v);
+            }
+        }
+    };
+
+    // 1. بناء طبقات التضاريس فقط (surfY - 2 إلى surfY) مع هامش +4 بلوكات
+    for (int dz = -buildRadiusCells; dz <= buildRadiusCells; ++dz) {
+        for (int dx = -buildRadiusCells; dx <= buildRadiusCells; ++dx) {
             int gx = baseX + dx;
             int gz = baseZ + dz;
-            int surfY = terrainSurfaceY(gx, gz);
+            int surfY = getCachedSurfaceY(gx, gz);
 
-            for (int dy = -2; dy <= 3; ++dy) {
-                int gy = surfY + dy;
-                BlockType t = getBlockAt(gx, gy, gz);
-                if (t == BlockType::Air) continue;
-
-                // تخطي البلوكات الداخلية المحاطة من الجهات الست بالكامل
-                if (isSolidAt(gx + 1, gy, gz) &&
-                    isSolidAt(gx - 1, gy, gz) &&
-                    isSolidAt(gx, gy + 1, gz) &&
-                    isSolidAt(gx, gy - 1, gz) &&
-                    isSolidAt(gx, gy, gz + 1) &&
-                    isSolidAt(gx, gy, gz - 1)) {
-                    continue;
+            for (int gy = surfY - 2; gy <= surfY; ++gy) {
+                BlockType t = cachedBlockAt(gx, gy, gz);
+                if (t != BlockType::Air) {
+                    appendCulledBlock(gx, gy, gz, t);
                 }
-
-                glm::vec3 center(gx * CELL_SIZE, gy * CELL_SIZE, gz * CELL_SIZE);
-                appendCube(verts, gx, gy, gz, center, CELL_SIZE, t, 1.0f, true);
             }
+        }
+    }
+
+    // 2. إضافة البلوكات الموضوعة فعلياً (placed_) ضمن مدى الرؤية مهما كان ارتفاعها
+    for (const auto& kv : placed_) {
+        if (kv.second == BlockType::Air) continue;
+        int gx = std::get<0>(kv.first);
+        int gy = std::get<1>(kv.first);
+        int gz = std::get<2>(kv.first);
+
+        if (std::abs(gx - baseX) <= buildRadiusCells && std::abs(gz - baseZ) <= buildRadiusCells) {
+            appendCulledBlock(gx, gy, gz, kv.second);
         }
     }
 
     mesh.upload(verts);
 }
-
 void World::buildCharacterMesh(DynamicMesh& mesh, float blockSize) const {
     constexpr int N = 8;
     float sub = blockSize / N;

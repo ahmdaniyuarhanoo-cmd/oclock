@@ -23,6 +23,7 @@
 #include "shader.hpp"
 #include "sky.hpp"
 #include "world.hpp"
+#include "world_save.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -209,6 +210,28 @@ void applyBlockAction(
     }
 }
 
+void saveCurrentSession(
+    GameState gameState,
+    unsigned int activeSeed,
+    const World& world,
+    const Inventory& inventory,
+    const glm::vec3& playerPos,
+    const glm::vec3& camForward,
+    float lookPitch
+) {
+    if (gameState != GameState::Playing) return;
+
+    WorldSaveData data;
+    data.seed = activeSeed;
+    data.playerPos = playerPos;
+    data.camForward = camForward;
+    data.lookPitch = lookPitch;
+    data.selectedHotbarIndex = inventory.selectedHotbarIndex();
+    world.exportChanges(data.placed, data.broken);
+
+    WorldSaveManager::saveWorld(activeSeed, data);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -375,6 +398,18 @@ int main(int argc, char** argv) {
         playerVel = glm::vec3(0.0f, 0.0f, 0.0f);
         camForward = glm::vec3(0.0f, 0.0f, -1.0f);
         lookPitch = 0.05f;
+
+        WorldSaveData loadedData;
+        if (WorldSaveManager::loadWorld(activeSeed, loadedData)) {
+            world.importChanges(loadedData.placed, loadedData.broken);
+            playerPos = loadedData.playerPos;
+            if (glm::length(loadedData.camForward) > 1e-4f) {
+                camForward = glm::normalize(loadedData.camForward);
+            }
+            lookPitch = glm::clamp(loadedData.lookPitch, -1.56f, 1.56f);
+            inventory.setSelectedHotbarIndex(loadedData.selectedHotbarIndex);
+        }
+
         lastChunkCenter = glm::ivec3(999999);
         terrainDirty = true;
         mainMenu.stopTextEditing();
@@ -415,7 +450,12 @@ int main(int argc, char** argv) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             switch (ev.type) {
+                case SDL_APP_WILLENTERBACKGROUND:
+                    saveCurrentSession(gameState, activeSeed, world, inventory, playerPos, camForward, lookPitch);
+                    break;
+
                 case SDL_QUIT:
+                    saveCurrentSession(gameState, activeSeed, world, inventory, playerPos, camForward, lookPitch);
                     running = false;
                     break;
 
@@ -463,7 +503,7 @@ int main(int argc, char** argv) {
                                     running = false;
                                 }
                             }
-                            break;
+                            break;        
                         }
     #if !defined(__ANDROID__)
                         if (sc == SDL_SCANCODE_ESCAPE) {
@@ -554,6 +594,7 @@ int main(int argc, char** argv) {
                                 pauseMenu.setOpen(false);
                                 syncCursorMode(gameState, inventory, pauseMenu, hasCursor);
                             } else if (act == PauseMenu::Action::Exit) {
+                                saveCurrentSession(gameState, activeSeed, world, inventory, playerPos, camForward, lookPitch);
                                 pauseMenu.setOpen(false);
                                 inventory.setOpen(false);
                                 gameState = GameState::MainMenu;
@@ -601,6 +642,11 @@ int main(int argc, char** argv) {
 
                     if (inventory.isOpen()) {
                         inventory.handleMouseClick(curX, curY, winW, winH, true);
+                        break;
+                    }
+
+                    if (inventory.handleHotbarTouch(px, py, winW, winH)) {
+                        break;
                     }
 
                     hudButtons.onFingerDown(

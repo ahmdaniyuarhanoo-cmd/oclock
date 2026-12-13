@@ -832,4 +832,20 @@ void World::buildSkyDomeMesh(DynamicMesh& mesh) const {
         }
     }
     mesh.upload(v);
+    
+}
+void World::exportChanges(
+    std::map<std::tuple<int, int, int>, BlockType>& outPlaced,
+    std::set<std::tuple<int, int, int>>& outBroken
+) const {
+    outPlaced = placed_;
+    outBroken = broken_;
+}
+
+void World::importChanges(
+    const std::map<std::tuple<int, int, int>, BlockType>& inPlaced,
+    const std::set<std::tuple<int, int, int>>& inBroken
+) {
+    placed_ = inPlaced;
+    broken_ = inBroken;
 }

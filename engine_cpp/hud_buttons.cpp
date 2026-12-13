@@ -1,3 +1,4 @@
+// hud_buttons.cpp
 #include "hud_buttons.hpp"
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,12 @@ struct HudVert {
 };
 
 constexpr float TWO_PI = 6.28318530718f;
+
+template <typename R>
+R expandHitbox(const R& r, float padX, float padY) {
+    return R{r.x - padX, r.y - padY, r.w + padX * 2.0f, r.h + padY * 2.0f};
+}
+
 
 } // namespace
 
@@ -76,8 +83,8 @@ void HudButtons::layout(int screenW, int screenH) {
     };
     joyThumbSize_ = std::clamp(joySize * 0.34f, 30.0f, 50.0f);
 
-    // 2. زر القفز وحده في أسفل اليمين
-    const float jumpSize = std::clamp(std::min(fw, fh) * 0.145f, 56.0f, 84.0f);
+    // 2. زر القفز في أسفل اليمين بحجم أكبر لراحة الإبهام
+    const float jumpSize = std::clamp(std::min(fw, fh) * 0.185f, 72.0f, 108.0f);
     jumpRect_ = {
         fw - jumpSize - margin,
         fh - jumpSize - margin,
@@ -85,16 +92,19 @@ void HudButtons::layout(int screenW, int screenH) {
         jumpSize
     };
 
-    // 3. أزرار علوية صغيرة (الحقيبة، المنظور، الإيقاف)
-    const float topBtn = std::clamp(std::min(fw, fh) * 0.095f, 36.0f, 48.0f);
-    const float gap = 8.0f;
+    // 3. أزرار علوية مكبرة (~1.6x) مع زيادة التباعد بينها (الحقيبة، المنظور، الإيقاف)
+    const float topBtn = std::clamp(std::min(fw, fh) * 0.15f, 56.0f, 76.0f);
+    const float gap = std::clamp(std::min(fw, fh) * 0.032f, 14.0f, 22.0f);
     pauseRect_ = {fw - topBtn - margin, margin, topBtn, topBtn};
     viewRect_  = {pauseRect_.x - topBtn - gap, margin, topBtn, topBtn};
     bagRect_   = {viewRect_.x - topBtn - gap, margin, topBtn, topBtn};
 }
 
 bool HudButtons::contains(const RectF& r, float px, float py) {
-    return (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h);
+    const float padX = std::max(6.0f, r.w * 0.14f);
+    const float padY = std::max(6.0f, r.h * 0.14f);
+    RectF hit = expandHitbox(r, padX, padY);
+    return (px >= hit.x && px <= hit.x + hit.w && py >= hit.y && py <= hit.y + hit.h);
 }
 
 void HudButtons::updateJoystickFromPoint(float px, float py) {
@@ -533,7 +543,7 @@ void HudButtons::render(
         drawQuad(uiShader, screenW, screenH, thumbRect.x, thumbRect.y, thumbRect.w, thumbRect.h, thumbFill);
         drawHollowRect(uiShader, screenW, screenH, thumbRect, thumbBorder, 2.0f);
 
-        // 2. زر القفز وحده في أسفل اليمين
+        // 2. زر القفز في أسفل اليمين
         drawQuad(
             uiShader,
             screenW,

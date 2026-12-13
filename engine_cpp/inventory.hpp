@@ -47,6 +47,7 @@ public:
     bool consumeActiveBlock();
 
     void handleMouseClick(double mouseX, double mouseY, int screenW, int screenH, bool isPress);
+    bool handleHotbarTouch(float px, float py, int winW, int winH);
     void render(ShaderProgram& uiShader, GLuint atlasTex, int screenW, int screenH,
                 double mouseX, double mouseY, bool showCrosshair) const;
 

@@ -202,6 +202,24 @@ void Inventory::handleMouseClick(double mouseX, double mouseY, int screenW, int 
     }
 }
 
+bool Inventory::handleHotbarTouch(float px, float py, int winW, int winH) {
+    if (isOpen_) return false;
+
+    auto hb = computeHotbarRects(winW, winH);
+    const float padX = 4.0f;
+    const float padY = 10.0f;
+
+    for (int i = 0; i < HOTBAR_SIZE; ++i) {
+        const SlotRect& r = hb[i];
+        if (px >= r.x - padX && px <= r.x + r.w + padX &&
+            py >= r.y - padY && py <= r.y + r.h + padY) {
+            selectedIndex_ = i;
+            return true;
+        }
+    }
+    return false;
+}
+
 void Inventory::drawQuad(ShaderProgram& uiShader, float x, float y, float w, float h,
                        float r, float g, float b, float a,
                        bool useTex, float u0, float v0, float u1, float v1) const {

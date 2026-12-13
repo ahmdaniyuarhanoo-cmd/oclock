@@ -115,7 +115,16 @@ public:
     void rebuildTerrainAround(DynamicMesh& mesh, const glm::vec3& focusPos);
     void buildCharacterMesh(DynamicMesh& mesh, float blockSize) const;
     void buildSkyDomeMesh(DynamicMesh& mesh) const;
+    
+    void exportChanges(
+        std::map<std::tuple<int, int, int>, BlockType>& outPlaced,
+        std::set<std::tuple<int, int, int>>& outBroken
+    ) const;
 
+    void importChanges(
+        const std::map<std::tuple<int, int, int>, BlockType>& inPlaced,
+        const std::set<std::tuple<int, int, int>>& inBroken
+    );
     static glm::vec2 tileUV(BlockType type, float u01, float v01);
 
 private:

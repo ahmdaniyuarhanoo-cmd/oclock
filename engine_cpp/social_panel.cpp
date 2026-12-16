@@ -1,0 +1,1614 @@
+// social_panel.cpp
+#include "social_panel.hpp"
+#include <SDL.h>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <fstream>
+#include <sstream>
+
+namespace {
+
+struct PageVert {
+    float x;
+    float y;
+    float u;
+    float v;
+};
+
+std::string trimSpaces(std::string s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\r' || s.front() == '\n' || s.front() == '\t')) {
+        s.erase(s.begin());
+    }
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\r' || s.back() == '\n' || s.back() == '\t')) {
+        s.pop_back();
+    }
+    return s;
+}
+
+std::string upperAscii(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        unsigned char uc = static_cast<unsigned char>(c);
+        if (uc >= 32 && uc <= 126) {
+            out.push_back(static_cast<char>(std::toupper(static_cast<int>(uc))));
+        }
+    }
+    return out;
+}
+
+bool matchText(const std::string& hay, const std::string& needle) {
+    if (needle.empty()) return true;
+    return upperAscii(hay).find(upperAscii(needle)) != std::string::npos;
+}
+
+} // namespace
+
+SocialPanel::~SocialPanel() {
+    netManager_.stop();
+    endInput();
+    if (ditherTex_ != 0) glDeleteTextures(1, &ditherTex_);
+    if (quadVbo_ != 0) glDeleteBuffers(1, &quadVbo_);
+    if (quadVao_ != 0) glDeleteVertexArrays(1, &quadVao_);
+}
+
+std::string SocialPanel::resolveSavePath() {
+    std::string dir;
+    char* prefPath = SDL_GetPrefPath("oclock", "oclock_block");
+    if (prefPath != nullptr) {
+        dir = prefPath;
+        SDL_free(prefPath);
+    }
+    return dir + "social_account.sav";
+}
+
+void SocialPanel::registerKnownUserIfMissing(const std::string& user) {
+    if (user.empty()) return;
+    if (std::find(knownUsers_.begin(), knownUsers_.end(), user) == knownUsers_.end()) {
+        knownUsers_.push_back(user);
+    }
+}
+
+void SocialPanel::saveAccountState() const {
+    const std::string path = resolveSavePath();
+    std::ofstream out(path, std::ios::out | std::ios::trunc);
+    if (!out.is_open()) return;
+
+    out << "OCLOCK_SOCIAL_SAVE_V1\n";
+    out << "ACTIVE\t" << (loggedIn_ ? accountName_ : "") << "\n";
+    for (const auto& kv : registeredAccounts_) {
+        if (!kv.first.empty() && kv.second.size() >= 8) {
+            out << "ACCOUNT\t" << kv.first << "\t" << kv.second << "\n";
+        }
+    }
+}
+
+void SocialPanel::loadAccountState() {
+    registeredAccounts_.clear();
+    accountName_.clear();
+    authUserInput_.clear();
+    authPassInput_.clear();
+    loggedIn_ = false;
+
+    const std::string path = resolveSavePath();
+    std::ifstream in(path, std::ios::in);
+    if (!in.is_open()) return;
+
+    std::string activeUser;
+    std::string line;
+    while (std::getline(in, line)) {
+        line = trimSpaces(line);
+        if (line.empty() || line == "OCLOCK_SOCIAL_SAVE_V1") continue;
+
+        if (line.rfind("ACTIVE\t", 0) == 0) {
+            activeUser = trimSpaces(upperAscii(line.substr(7)));
+        } else if (line.rfind("ACCOUNT\t", 0) == 0) {
+            std::string rest = line.substr(8);
+            size_t tabPos = rest.find('\t');
+            if (tabPos != std::string::npos) {
+                std::string user = trimSpaces(upperAscii(rest.substr(0, tabPos)));
+                std::string pass = trimSpaces(rest.substr(tabPos + 1));
+                if (!user.empty() && pass.size() >= 8) {
+                    registeredAccounts_[user] = pass;
+                    registerKnownUserIfMissing(user);
+                }
+            }
+        }
+    }
+
+    if (!activeUser.empty() && registeredAccounts_.find(activeUser) != registeredAccounts_.end()) {
+        accountName_ = activeUser;
+        loggedIn_ = true;
+    }
+}
+
+void SocialPanel::logoutAccount() {
+    loggedIn_ = false;
+    accountName_.clear();
+    authUserInput_.clear();
+    authPassInput_.clear();
+    authStatusMsg_.clear();
+    authMode_ = AuthMode::Login;
+    plusMenuOpen_ = false;
+    pollModalOpen_ = false;
+    membersModalOpen_ = false;
+    searchOpen_ = false;
+    searchQuery_.clear();
+    remoteUserHits_.clear();
+    remoteGroupHits_.clear();
+    wizardStep_ = WizardStep::None;
+    saveAccountState();
+    beginInput(InputField::AuthUsername);
+}
+
+bool SocialPanel::init() {
+    const PageVert verts[6] = {
+        {0.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 1.0f, 0.0f},
+        {1.0f, 1.0f, 1.0f, 1.0f},
+
+        {0.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 1.0f, 1.0f, 1.0f},
+        {0.0f, 1.0f, 0.0f, 1.0f}
+    };
+
+    if (quadVao_ == 0) glGenVertexArrays(1, &quadVao_);
+    if (quadVbo_ == 0) glGenBuffers(1, &quadVbo_);
+
+    glBindVertexArray(quadVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, quadVbo_);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);
+
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(PageVert), reinterpret_cast<const void*>(offsetof(PageVert, x)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(PageVert), reinterpret_cast<const void*>(offsetof(PageVert, u)));
+
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
+
+    if (ditherTex_ == 0) glGenTextures(1, &ditherTex_);
+
+    // تشغيل مدير الشبكة والدليل السحابي (Firebase Realtime Database REST + P2P UDP)
+    engine::net::NetworkSocialConfig netCfg;
+    // استبدل الرابط التالي برابط مشروعك المجاني في Firebase Realtime Database
+    netCfg.registryBaseUrl = "https://oclock-game-default-rtdb.europe-west1.firebasedatabase.app/";
+    netCfg.useFirebaseRest = true;
+    netCfg.localUdpPort = 7777;
+    netCfg.bindIp = "0.0.0.0";
+    netCfg.requestTimeoutSec = 8;
+    netManager_.start(netCfg);
+
+    loadAccountState();
+    return true;
+}
+
+bool SocialPanel::contains(const RectF& r, float px, float py) {
+    return (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h);
+}
+
+void SocialPanel::setOpen(bool o) {
+    open_ = o;
+    if (!open_) {
+        endInput();
+        plusMenuOpen_ = false;
+        pollModalOpen_ = false;
+        membersModalOpen_ = false;
+        searchOpen_ = false;
+        searchFlashTimer_ = 0.0f;
+        wizardStep_ = WizardStep::None;
+        authStatusMsg_.clear();
+    } else {
+        topTab_ = TopTab::Friends;
+        plusMenuOpen_ = false;
+        pollModalOpen_ = false;
+        membersModalOpen_ = false;
+        searchFlashTimer_ = 0.0f;
+        if (!loggedIn_) {
+            beginInput(InputField::AuthUsername);
+        }
+    }
+}
+
+void SocialPanel::toggleOpen() {
+    setOpen(!open_);
+}
+
+void SocialPanel::beginInput(InputField field) {
+    activeInput_ = field;
+    if (activeInput_ != InputField::None) {
+        SDL_StartTextInput();
+    }
+}
+
+void SocialPanel::endInput() {
+    activeInput_ = InputField::None;
+    SDL_StopTextInput();
+}
+
+void SocialPanel::triggerRemoteSearch() {
+    const std::string q = trimSpaces(searchQuery_);
+    if (q.empty()) {
+        remoteUserHits_.clear();
+        remoteGroupHits_.clear();
+        return;
+    }
+    netManager_.searchUsersAsync(q);
+    netManager_.searchPublicGroupsAsync(q);
+}
+
+void SocialPanel::appendInput(const char* utf8Text) {
+    if (utf8Text == nullptr || activeInput_ == InputField::None) return;
+    std::string* target = nullptr;
+    size_t limit = 24;
+    switch (activeInput_) {
+        case InputField::AuthUsername:  target = &authUserInput_; limit = 16; break;
+        case InputField::AuthPassword:  target = &authPassInput_; limit = 24; break;
+        case InputField::UnifiedSearch: target = &searchQuery_;   limit = 18; break;
+        case InputField::NewGroupName:  target = &draftGroupName_; limit = 20; break;
+        case InputField::ChatMessage:   target = &draftMessage_;  limit = 38; break;
+        case InputField::PollQuestion:  target = &draftPollQ_;    limit = 30; break;
+        default: break;
+    }
+    if (!target) return;
+
+    bool changed = false;
+    for (const char* p = utf8Text; *p != '\0'; ++p) {
+        unsigned char uc = static_cast<unsigned char>(*p);
+        if (uc >= 32 && uc <= 126 && target->size() < limit) {
+            char ch = static_cast<char>(uc);
+            if (activeInput_ != InputField::AuthPassword) {
+                ch = static_cast<char>(std::toupper(static_cast<int>(uc)));
+            }
+            target->push_back(ch);
+            changed = true;
+        }
+    }
+
+    if (changed && activeInput_ == InputField::UnifiedSearch) {
+        triggerRemoteSearch();
+    }
+}
+
+void SocialPanel::popInput() {
+    std::string* target = nullptr;
+    switch (activeInput_) {
+        case InputField::AuthUsername:  target = &authUserInput_; break;
+        case InputField::AuthPassword:  target = &authPassInput_; break;
+        case InputField::UnifiedSearch: target = &searchQuery_;   break;
+        case InputField::NewGroupName:  target = &draftGroupName_; break;
+        case InputField::ChatMessage:   target = &draftMessage_;  break;
+        case InputField::PollQuestion:  target = &draftPollQ_;    break;
+        default: break;
+    }
+    if (target && !target->empty()) {
+        target->pop_back();
+        if (activeInput_ == InputField::UnifiedSearch) {
+            triggerRemoteSearch();
+        }
+    }
+}
+
+void SocialPanel::handleTextInput(const char* utf8Text) {
+    if (!open_) return;
+    appendInput(utf8Text);
+}
+
+void SocialPanel::handleBackspace() {
+    if (!open_) return;
+    popInput();
+}
+
+void SocialPanel::update(float dt) {
+    dt = std::clamp(dt, 0.0f, 0.1f);
+
+    // استقبال أحداث الشبكة السحابية ورسائل P2P UDP الواردة في الخلفية
+    std::vector<engine::net::SocialEvent> netEvents;
+    netManager_.pollIncomingEvents(netEvents);
+
+    for (auto& ev : netEvents) {
+        switch (ev.type) {
+            case engine::net::SocialEventType::SearchUsersResult: {
+                if (ev.success) {
+                    remoteUserHits_ = ev.users;
+                    for (const auto& u : ev.users) {
+                        std::string upName = upperAscii(u.username);
+                        if (!upName.empty()) {
+                            registerKnownUserIfMissing(upName);
+                            if (!u.endpoint.ip.empty() && u.endpoint.port != 0) {
+                                knownUserEndpoints_[upName] = u.endpoint;
+                                for (auto& f : friendsList_) {
+                                    if (f.peerName == upName) {
+                                        f.peerEndpoint = u.endpoint;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+
+            case engine::net::SocialEventType::SearchGroupsResult: {
+                if (ev.success) {
+                    remoteGroupHits_ = ev.groups;
+                    for (const auto& g : ev.groups) {
+                        std::string gName = upperAscii(g.name);
+                        if (!gName.empty() &&
+                            std::find(publicDirectoryGroups_.begin(), publicDirectoryGroups_.end(), gName) == publicDirectoryGroups_.end()) {
+                            publicDirectoryGroups_.push_back(gName);
+                        }
+                    }
+                }
+                break;
+            }
+
+            case engine::net::SocialEventType::P2PChatMessage: {
+                std::string sender = upperAscii(trimSpaces(ev.senderUsername));
+                if (sender.empty()) sender = "PEER";
+
+                engine::net::PeerEndpoint senderEp{ev.senderIp, ev.senderPort};
+                if (!senderEp.ip.empty() && senderEp.port != 0) {
+                    knownUserEndpoints_[sender] = senderEp;
+                }
+                registerKnownUserIfMissing(sender);
+
+                // البحث عن محادثة الصديق أو إنشاؤها تلقائياً وإضافة الرسالة الواردة فوراً
+                DirectThread* targetThread = nullptr;
+                for (auto& f : friendsList_) {
+                    if (f.peerName == sender) {
+                        targetThread = &f;
+                        break;
+                    }
+                }
+                if (targetThread == nullptr) {
+                    DirectThread newThread;
+                    newThread.peerName = sender;
+                    newThread.isPublic = false;
+                    newThread.peerEndpoint = senderEp;
+                    newThread.members = {accountName_.empty() ? "ME" : accountName_, sender};
+                    friendsList_.push_back(std::move(newThread));
+                    targetThread = &friendsList_.back();
+                    if (selectedFriendIdx_ < 0) {
+                        selectedFriendIdx_ = static_cast<int>(friendsList_.size()) - 1;
+                    }
+                } else if (!senderEp.ip.empty() && senderEp.port != 0) {
+                    targetThread->peerEndpoint = senderEp;
+                }
+
+                targetThread->messages.push_back({false, sender, ev.payload, "", false, "", 0, 0});
+                break;
+            }
+
+            default:
+                break;
+        }
+    }
+
+    if (!open_) return;
+
+    if (searchFlashTimer_ > 0.0f) {
+        searchFlashTimer_ = std::max(0.0f, searchFlashTimer_ - dt);
+    }
+
+    if (wizardStep_ == WizardStep::Step4Loading) {
+        wizardTimer_ += dt;
+        if (wizardTimer_ >= WIZARD_LOADING_SEC) {
+            finishWizardGroup();
+        }
+    }
+}
+
+void SocialPanel::submitAuth(UiLanguage lang) {
+    const bool isAr = (lang == UiLanguage::AR);
+    std::string user = trimSpaces(upperAscii(authUserInput_));
+    if (user.empty()) {
+        authStatusMsg_ = isAr ? "ادخل اسم الحساب" : "ENTER ACCOUNT NAME";
+        return;
+    }
+    if (authPassInput_.size() < 8) {
+        authStatusMsg_ = isAr ? "كلمة المرور 8 احرف على الاقل" : "PASSWORD MIN 8 CHARS";
+        return;
+    }
+
+    const std::string rawPass = authPassInput_;
+    engine::net::PeerEndpoint myEp{"0.0.0.0", netManager_.localUdpPort()};
+
+    if (authMode_ == AuthMode::CreateAccount) {
+        if (registeredAccounts_.find(user) != registeredAccounts_.end()) {
+            authStatusMsg_ = isAr ? "اسم الحساب مستخدم مسبقا" : "ACCOUNT ALREADY EXISTS";
+            return;
+        }
+        registeredAccounts_[user] = rawPass;
+        registerKnownUserIfMissing(user);
+        accountName_ = user;
+        authPassInput_.clear();
+        authStatusMsg_.clear();
+        loggedIn_ = true;
+        saveAccountState();
+        endInput();
+
+        // تسجيل الحساب الجديد وبصمة FNV1a-64 وعنوان الاتصال في السحابة
+        netManager_.registerUserAsync(user, rawPass, myEp);
+    } else {
+        auto it = registeredAccounts_.find(user);
+        bool isNewLocal = false;
+        if (it == registeredAccounts_.end()) {
+            registeredAccounts_[user] = rawPass;
+            registerKnownUserIfMissing(user);
+            accountName_ = user;
+            isNewLocal = true;
+        } else if (it->second != rawPass) {
+            authStatusMsg_ = isAr ? "كلمة المرور غير صحيحة" : "WRONG PASSWORD";
+            return;
+        } else {
+            accountName_ = user;
+        }
+        authPassInput_.clear();
+        authStatusMsg_.clear();
+        loggedIn_ = true;
+        saveAccountState();
+        endInput();
+
+        // تحديث حضور اللاعب وعنوان اتصاله في الدليل السحابي
+        if (isNewLocal || netManager_.isRunning()) {
+            netManager_.registerUserAsync(user, rawPass, myEp);
+        }
+    }
+}
+
+DirectThread* SocialPanel::currentThread() {
+    if (topTab_ == TopTab::Friends) {
+        if (selectedFriendIdx_ >= 0 && selectedFriendIdx_ < static_cast<int>(friendsList_.size())) {
+            return &friendsList_[selectedFriendIdx_];
+        }
+    } else {
+        if (selectedGroupIdx_ >= 0 && selectedGroupIdx_ < static_cast<int>(groupsList_.size())) {
+            DirectThread& g = groupsList_[selectedGroupIdx_];
+            if (!g.members.empty()) return &g;
+        }
+    }
+    return nullptr;
+}
+
+const DirectThread* SocialPanel::currentThread() const {
+    return const_cast<SocialPanel*>(this)->currentThread();
+}
+
+std::vector<SocialPanel::SearchHit> SocialPanel::computeSearchHits() const {
+    std::vector<SearchHit> hits;
+    if (!searchOpen_ || searchQuery_.empty()) return hits;
+
+    auto alreadyAdded = [&](const std::string& lbl, bool grp) {
+        for (const auto& h : hits) {
+            if (h.label == lbl && h.isGroup == grp) return true;
+        }
+        return false;
+    };
+
+    // 1. نتائج اللاعبين الحقيقيين من السحابة أولاً
+    for (const auto& u : remoteUserHits_) {
+        std::string uname = upperAscii(u.username);
+        if (!uname.empty() && uname != accountName_ && matchText(uname, searchQuery_)) {
+            if (!alreadyAdded(uname, false)) {
+                hits.push_back({uname, false, false, u.endpoint});
+                if (hits.size() >= 6) return hits;
+            }
+        }
+    }
+
+    // 2. نتائج المجموعات العامة من السحابة
+    for (const auto& g : remoteGroupHits_) {
+        std::string gname = upperAscii(g.name);
+        if (!gname.empty() && matchText(gname, searchQuery_)) {
+            if (!alreadyAdded(gname, true)) {
+                hits.push_back({gname, true, true, {}});
+                if (hits.size() >= 6) return hits;
+            }
+        }
+    }
+
+    // 3. قائمة المستخدمين والمجموعات المحلية/المخزنة مؤقتاً
+    for (const auto& u : knownUsers_) {
+        if (u != accountName_ && matchText(u, searchQuery_) && !alreadyAdded(u, false)) {
+            engine::net::PeerEndpoint ep{};
+            auto epIt = knownUserEndpoints_.find(u);
+            if (epIt != knownUserEndpoints_.end()) ep = epIt->second;
+            hits.push_back({u, false, false, ep});
+            if (hits.size() >= 6) return hits;
+        }
+    }
+    for (const auto& g : publicDirectoryGroups_) {
+        if (matchText(g, searchQuery_) && !alreadyAdded(g, true)) {
+            hits.push_back({g, true, true, {}});
+            if (hits.size() >= 6) return hits;
+        }
+    }
+    return hits;
+}
+
+void SocialPanel::addOrOpenSearchHit(const SearchHit& hit) {
+    if (!hit.isGroup) {
+        topTab_ = TopTab::Friends;
+        for (size_t i = 0; i < friendsList_.size(); ++i) {
+            if (friendsList_[i].peerName == hit.label) {
+                if (!hit.endpoint.ip.empty() && hit.endpoint.port != 0) {
+                    friendsList_[i].peerEndpoint = hit.endpoint;
+                }
+                selectedFriendIdx_ = static_cast<int>(i);
+                searchOpen_ = false;
+                searchQuery_.clear();
+                endInput();
+                return;
+            }
+        }
+        DirectThread t;
+        t.peerName = hit.label;
+        t.isPublic = false;
+        t.peerEndpoint = hit.endpoint;
+        if ((t.peerEndpoint.ip.empty() || t.peerEndpoint.port == 0) &&
+            knownUserEndpoints_.count(hit.label) > 0) {
+            t.peerEndpoint = knownUserEndpoints_[hit.label];
+        }
+        t.members = {accountName_, hit.label};
+        t.messages.push_back({false, hit.label, "HELLO! READY TO CHAT", "DM", false, "", 0, 0});
+        friendsList_.push_back(t);
+        selectedFriendIdx_ = static_cast<int>(friendsList_.size()) - 1;
+    } else {
+        topTab_ = TopTab::Groups;
+        for (size_t i = 0; i < groupsList_.size(); ++i) {
+            if (groupsList_[i].peerName == hit.label) {
+                selectedGroupIdx_ = static_cast<int>(i);
+                searchOpen_ = false;
+                searchQuery_.clear();
+                endInput();
+                return;
+            }
+        }
+        DirectThread g;
+        g.peerName = hit.label;
+        g.isPublic = hit.isPublic;
+        g.members = {accountName_, "STARLIGHT", "NOVA_BLOCK"};
+        g.messages.push_back({false, "STARLIGHT", "JOINED PUBLIC GROUP", "ROOM", false, "", 0, 0});
+        groupsList_.push_back(g);
+        selectedGroupIdx_ = static_cast<int>(groupsList_.size()) - 1;
+    }
+    searchOpen_ = false;
+    searchQuery_.clear();
+    endInput();
+}
+
+void SocialPanel::finishWizardGroup() {
+    std::string clean = trimSpaces(draftGroupName_);
+    if (clean.empty()) clean = "NEW GUILD";
+
+    DirectThread g;
+    g.peerName = clean;
+    g.isPublic = draftGroupPublic_;
+    g.members.push_back(accountName_);
+    for (size_t i = 0; i < friendsList_.size() && i < wizardFriendChecks_.size(); ++i) {
+        if (wizardFriendChecks_[i]) {
+            g.members.push_back(friendsList_[i].peerName);
+        }
+    }
+    g.messages.push_back({
+        true,
+        accountName_,
+        g.isPublic ? "CREATED PUBLIC GROUP" : "CREATED PRIVATE GROUP",
+        "SYSTEM",
+        false, "", 0, 0
+    });
+
+    if (g.isPublic) {
+        netManager_.createPublicGroupAsync(g.peerName, "PUBLIC GUILD BY " + accountName_, g.members.size());
+    }
+
+    groupsList_.push_back(g);
+    topTab_ = TopTab::Groups;
+    selectedGroupIdx_ = static_cast<int>(groupsList_.size()) - 1;
+    wizardStep_ = WizardStep::None;
+    wizardTimer_ = 0.0f;
+    plusMenuOpen_ = false;
+    pollModalOpen_ = false;
+    membersModalOpen_ = false;
+    endInput();
+}
+
+void SocialPanel::addMemberToActiveGroup() {
+    DirectThread* th = currentThread();
+    if (!th || topTab_ != TopTab::Groups) return;
+    for (const auto& candidate : knownUsers_) {
+        bool exists = (candidate == accountName_);
+        for (const auto& m : th->members) {
+            if (m == candidate) exists = true;
+        }
+        if (!exists) {
+            th->members.push_back(candidate);
+            th->messages.push_back({true, accountName_, "ADDED " + candidate, "MEMBER", false, "", 0, 0});
+            return;
+        }
+    }
+}
+
+void SocialPanel::sendTextMessage() {
+    DirectThread* th = currentThread();
+    if (!th) return;
+    std::string msg = trimSpaces(draftMessage_);
+    if (msg.empty()) return;
+
+    th->messages.push_back({true, accountName_, msg, "", false, "", 0, 0});
+    draftMessage_.clear();
+
+    // إرسال مباشر P2P عبر UDP إذا كان عنوان الصديق معروفاً، أو بث لأعضاء المجموعة المعروفين
+    if (topTab_ == TopTab::Friends) {
+        engine::net::PeerEndpoint ep = th->peerEndpoint;
+        if ((ep.ip.empty() || ep.port == 0) && knownUserEndpoints_.count(th->peerName) > 0) {
+            ep = knownUserEndpoints_[th->peerName];
+            th->peerEndpoint = ep;
+        }
+        if (!ep.ip.empty() && ep.port != 0) {
+            netManager_.sendP2PMessage(ep, accountName_, msg);
+        }
+    } else {
+        for (const auto& member : th->members) {
+            if (member == accountName_) continue;
+            auto it = knownUserEndpoints_.find(member);
+            if (it != knownUserEndpoints_.end() && !it->second.ip.empty() && it->second.port != 0) {
+                netManager_.sendP2PMessage(it->second, accountName_, msg);
+            }
+        }
+    }
+}
+
+void SocialPanel::addPlusAttachment(int optionIdx) {
+    DirectThread* th = currentThread();
+    if (!th) return;
+    if (optionIdx == 0) {
+        th->messages.push_back({true, accountName_, "DOC_SPEC.TXT", "[FILE]", false, "", 0, 0});
+    } else if (optionIdx == 1) {
+        th->messages.push_back({true, accountName_, "PHOTO_" + std::to_string(mediaSeq_++) + ".PNG", "[IMAGE]", false, "", 0, 0});
+    } else if (optionIdx == 2) {
+        th->messages.push_back({true, accountName_, "CAM_SHOT_" + std::to_string(mediaSeq_++) + ".JPG", "[CAMERA]", false, "", 0, 0});
+    } else if (optionIdx == 3) {
+        pollModalOpen_ = true;
+        beginInput(InputField::PollQuestion);
+    }
+    plusMenuOpen_ = false;
+}
+
+void SocialPanel::handleClick(float px, float py, int screenW, int screenH, UiLanguage lang) {
+    if (!open_) return;
+
+    const float fw = static_cast<float>(screenW);
+
+    closePageRect_ = {fw - 54.0f, 14.0f, 40.0f, 40.0f};
+    if (contains(closePageRect_, px, py)) {
+        setOpen(false);
+        return;
+    }
+
+    if (!loggedIn_) {
+        if (contains(authTabLoginRect_, px, py)) {
+            authMode_ = AuthMode::Login;
+            authStatusMsg_.clear();
+            beginInput(InputField::AuthUsername);
+            return;
+        }
+        if (contains(authTabCreateRect_, px, py)) {
+            authMode_ = AuthMode::CreateAccount;
+            authUserInput_.clear();
+            authPassInput_.clear();
+            authStatusMsg_.clear();
+            beginInput(InputField::AuthUsername);
+            return;
+        }
+        if (contains(authUserRect_, px, py)) {
+            beginInput(InputField::AuthUsername);
+            return;
+        }
+        if (contains(authPassRect_, px, py)) {
+            beginInput(InputField::AuthPassword);
+            return;
+        }
+        if (contains(authSubmitRect_, px, py)) {
+            submitAuth(lang);
+            return;
+        }
+        endInput();
+        return;
+    }
+
+    if (contains(logoutBtnRect_, px, py)) {
+        logoutAccount();
+        return;
+    }
+
+    if (wizardStep_ == WizardStep::Step4Loading) {
+        return;
+    }
+
+    if (wizardStep_ != WizardStep::None) {
+        if (contains(wizardBackRect_, px, py)) {
+            endInput();
+            if (wizardStep_ == WizardStep::Step1Friends) wizardStep_ = WizardStep::None;
+            else if (wizardStep_ == WizardStep::Step2Name) wizardStep_ = WizardStep::Step1Friends;
+            else if (wizardStep_ == WizardStep::Step3Privacy) {
+                wizardStep_ = WizardStep::Step2Name;
+                beginInput(InputField::NewGroupName);
+            }
+            return;
+        }
+        if (contains(wizardNextRect_, px, py)) {
+            endInput();
+            if (wizardStep_ == WizardStep::Step1Friends) {
+                wizardStep_ = WizardStep::Step2Name;
+                beginInput(InputField::NewGroupName);
+            } else if (wizardStep_ == WizardStep::Step2Name) {
+                wizardStep_ = WizardStep::Step3Privacy;
+            } else if (wizardStep_ == WizardStep::Step3Privacy) {
+                wizardTimer_ = 0.0f;
+                wizardStep_ = WizardStep::Step4Loading;
+            }
+            return;
+        }
+
+        if (wizardStep_ == WizardStep::Step1Friends) {
+            const size_t n = std::min<size_t>(6, friendsList_.size());
+            for (size_t i = 0; i < n; ++i) {
+                if (contains(wizardRowRects_[i], px, py)) {
+                    if (i < wizardFriendChecks_.size()) {
+                        wizardFriendChecks_[i] = !wizardFriendChecks_[i];
+                    }
+                    return;
+                }
+            }
+        } else if (wizardStep_ == WizardStep::Step2Name) {
+            if (contains(wizardNameRect_, px, py)) {
+                beginInput(InputField::NewGroupName);
+                return;
+            }
+        } else if (wizardStep_ == WizardStep::Step3Privacy) {
+            if (contains(wizardPubRect_, px, py)) {
+                draftGroupPublic_ = true;
+                return;
+            }
+            if (contains(wizardPrivRect_, px, py)) {
+                draftGroupPublic_ = false;
+                return;
+            }
+        }
+        return;
+    }
+
+    if (contains(tabFriendsRect_, px, py)) {
+        topTab_ = TopTab::Friends;
+        plusMenuOpen_ = false;
+        pollModalOpen_ = false;
+        membersModalOpen_ = false;
+        return;
+    }
+    if (contains(tabGroupsRect_, px, py)) {
+        topTab_ = TopTab::Groups;
+        plusMenuOpen_ = false;
+        pollModalOpen_ = false;
+        membersModalOpen_ = false;
+        return;
+    }
+    if (contains(searchIconRect_, px, py)) {
+        searchFlashTimer_ = 0.20f;
+        searchOpen_ = !searchOpen_;
+        if (searchOpen_) {
+            beginInput(InputField::UnifiedSearch);
+            triggerRemoteSearch();
+        } else {
+            searchQuery_.clear();
+            remoteUserHits_.clear();
+            remoteGroupHits_.clear();
+            endInput();
+        }
+        return;
+    }
+    if (searchOpen_ && contains(searchBarRect_, px, py)) {
+        beginInput(InputField::UnifiedSearch);
+        return;
+    }
+
+    if (searchOpen_ && !searchQuery_.empty()) {
+        auto hits = computeSearchHits();
+        const int hCount = std::min<int>(6, static_cast<int>(hits.size()));
+        for (int i = 0; i < hCount; ++i) {
+            if (contains(searchResultRects_[i], px, py)) {
+                addOrOpenSearchHit(hits[i]);
+                return;
+            }
+        }
+    }
+
+    if (topTab_ == TopTab::Groups && contains(leftCreateGroupRect_, px, py)) {
+        wizardFriendChecks_.assign(friendsList_.size(), false);
+        draftGroupName_ = "GUILD " + std::to_string(groupsList_.size() + 1);
+        draftGroupPublic_ = true;
+        wizardStep_ = WizardStep::Step1Friends;
+        endInput();
+        return;
+    }
+
+    if (!(searchOpen_ && !searchQuery_.empty())) {
+        if (topTab_ == TopTab::Friends) {
+            const int n = std::min<int>(6, static_cast<int>(friendsList_.size()));
+            for (int i = 0; i < n; ++i) {
+                if (contains(leftItemRects_[i], px, py)) {
+                    selectedFriendIdx_ = i;
+                    plusMenuOpen_ = false;
+                    pollModalOpen_ = false;
+                    membersModalOpen_ = false;
+                    return;
+                }
+            }
+        } else {
+            const int n = std::min<int>(6, static_cast<int>(groupsList_.size()));
+            for (int i = 0; i < n; ++i) {
+                if (contains(leftItemRects_[i], px, py)) {
+                    selectedGroupIdx_ = i;
+                    plusMenuOpen_ = false;
+                    pollModalOpen_ = false;
+                    membersModalOpen_ = false;
+                    return;
+                }
+            }
+        }
+    }
+
+    DirectThread* th = currentThread();
+    if (th != nullptr) {
+        if (contains(chatHeaderRect_, px, py)) {
+            membersModalOpen_ = !membersModalOpen_;
+            return;
+        }
+        if (topTab_ == TopTab::Groups && contains(chatAddMemberRect_, px, py)) {
+            addMemberToActiveGroup();
+            return;
+        }
+
+        if (pollModalOpen_) {
+            if (contains(pollBoxRect_, px, py)) {
+                beginInput(InputField::PollQuestion);
+                return;
+            }
+            if (contains(pollSubmitRect_, px, py)) {
+                std::string q = draftPollQ_.empty() ? "TEAM VOTE?" : draftPollQ_;
+                th->messages.push_back({true, accountName_, q, "[POLL]", true, q, 1, 0});
+                pollModalOpen_ = false;
+                beginInput(InputField::ChatMessage);
+                return;
+            }
+        }
+
+        if (plusMenuOpen_) {
+            for (int op = 0; op < 4; ++op) {
+                if (contains(plusOptionRects_[op], px, py)) {
+                    addPlusAttachment(op);
+                    return;
+                }
+            }
+        }
+
+        if (contains(chatInputRect_, px, py)) {
+            plusMenuOpen_ = false;
+            beginInput(InputField::ChatMessage);
+            return;
+        }
+        if (contains(chatPlusRect_, px, py)) {
+            pollModalOpen_ = false;
+            plusMenuOpen_ = !plusMenuOpen_;
+            return;
+        }
+        if (contains(chatSendRect_, px, py)) {
+            sendTextMessage();
+            return;
+        }
+
+        for (auto& m : th->messages) {
+            if (m.isPoll) {
+                m.votesA += 1;
+                return;
+            }
+        }
+    }
+
+    endInput();
+}
+
+void SocialPanel::drawMagnifierIcon(
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    const RectF& btnRect,
+    const glm::vec4& glassCol,
+    const glm::vec4& handleCol
+) const {
+    const float cx = btnRect.x + btnRect.w * 0.44f;
+    const float cy = btnRect.y + btnRect.h * 0.44f;
+    const float r = 7.0f;
+    const float p = 2.0f;
+
+    drawDitherQuad(uiShader, screenW, screenH, cx - r + p, cy - r - p, (r - p) * 2.0f, p, glassCol, glassCol * 0.85f);
+    drawDitherQuad(uiShader, screenW, screenH, cx - r + p, cy + r, (r - p) * 2.0f, p, glassCol, glassCol * 0.85f);
+    drawDitherQuad(uiShader, screenW, screenH, cx - r - p, cy - r + p, p, (r - p) * 2.0f, glassCol, glassCol * 0.85f);
+    drawDitherQuad(uiShader, screenW, screenH, cx + r, cy - r + p, p, (r - p) * 2.0f, glassCol, glassCol * 0.85f);
+
+    drawDitherQuad(uiShader, screenW, screenH, cx - r, cy - r, p, p, glassCol, glassCol);
+    drawDitherQuad(uiShader, screenW, screenH, cx + r - p, cy - r, p, p, glassCol, glassCol);
+    drawDitherQuad(uiShader, screenW, screenH, cx - r, cy + r - p, p, p, glassCol, glassCol);
+    drawDitherQuad(uiShader, screenW, screenH, cx + r - p, cy + r - p, p, p, glassCol, glassCol);
+
+    const float hx0 = cx + r * 0.55f;
+    const float hy0 = cy + r * 0.55f;
+    for (int s = 0; s < 4; ++s) {
+        float fs = static_cast<float>(s);
+        drawDitherQuad(uiShader, screenW, screenH,
+                       hx0 + fs * 2.2f, hy0 + fs * 2.2f,
+                       3.0f, 3.0f, handleCol, handleCol * 0.8f);
+    }
+}
+
+void SocialPanel::drawDitherQuad(
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    float x,
+    float y,
+    float w,
+    float h,
+    const glm::vec4& colA,
+    const glm::vec4& colB
+) const {
+    if (quadVao_ == 0 || ditherTex_ == 0 || w <= 0.0f || h <= 0.0f) return;
+
+    const bool samePair =
+        (std::abs(colA.r - cachedDitherA_.r) < 0.002f &&
+         std::abs(colA.g - cachedDitherA_.g) < 0.002f &&
+         std::abs(colA.b - cachedDitherA_.b) < 0.002f &&
+         std::abs(colA.a - cachedDitherA_.a) < 0.002f &&
+         std::abs(colB.r - cachedDitherB_.r) < 0.002f &&
+         std::abs(colB.g - cachedDitherB_.g) < 0.002f &&
+         std::abs(colB.b - cachedDitherB_.b) < 0.002f &&
+         std::abs(colB.a - cachedDitherB_.a) < 0.002f);
+
+    if (!samePair) {
+        auto pack = [](const glm::vec4& c) {
+            return std::array<uint8_t, 4>{
+                static_cast<uint8_t>(std::clamp(c.r, 0.0f, 1.0f) * 255.0f),
+                static_cast<uint8_t>(std::clamp(c.g, 0.0f, 1.0f) * 255.0f),
+                static_cast<uint8_t>(std::clamp(c.b, 0.0f, 1.0f) * 255.0f),
+                static_cast<uint8_t>(std::clamp(c.a, 0.0f, 1.0f) * 255.0f)
+            };
+        };
+        auto pA = pack(colA);
+        auto pB = pack(colB);
+        const uint8_t tex2x2[16] = {
+            pA[0], pA[1], pA[2], pA[3],   pB[0], pB[1], pB[2], pB[3],
+            pB[0], pB[1], pB[2], pB[3],   pA[0], pA[1], pA[2], pA[3]
+        };
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, ditherTex_);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, tex2x2);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        cachedDitherA_ = colA;
+        cachedDitherB_ = colB;
+    }
+
+    float repU = std::max(1.0f, w * 0.5f);
+    float repV = std::max(1.0f, h * 0.5f);
+
+    uiShader.use();
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, ditherTex_);
+    uiShader.setInt("uAtlas", 0);
+    uiShader.setVec2("uScreenSize", static_cast<float>(screenW), static_cast<float>(screenH));
+    uiShader.setVec4("uPosSize", x, y, w, h);
+    uiShader.setVec4("uUVRect", 0.0f, 0.0f, repU, repV);
+    uiShader.setVec4("uColor", 1.0f, 1.0f, 1.0f, 1.0f);
+    uiShader.setInt("uUseTexture", 1);
+
+    glBindVertexArray(quadVao_);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindVertexArray(0);
+}
+
+void SocialPanel::drawDitherBox(
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    const RectF& r,
+    const glm::vec4& fillA,
+    const glm::vec4& fillB,
+    const glm::vec4& borderCol,
+    float borderPx
+) const {
+    if (r.w <= 1.0f || r.h <= 1.0f) return;
+    drawDitherQuad(uiShader, screenW, screenH, r.x, r.y, r.w, r.h, fillA, fillB);
+    drawDitherQuad(uiShader, screenW, screenH, r.x, r.y, r.w, borderPx, borderCol, borderCol * 0.85f);
+    drawDitherQuad(uiShader, screenW, screenH, r.x, r.y + r.h - borderPx, r.w, borderPx, borderCol, borderCol * 0.85f);
+    drawDitherQuad(uiShader, screenW, screenH, r.x, r.y, borderPx, r.h, borderCol, borderCol * 0.85f);
+    drawDitherQuad(uiShader, screenW, screenH, r.x + r.w - borderPx, r.y, borderPx, r.h, borderCol, borderCol * 0.85f);
+}
+
+void SocialPanel::drawTextClipped(
+    ShaderProgram& uiShader,
+    PixelFont& font,
+    int screenW,
+    int screenH,
+    const std::string& text,
+    float x,
+    float y,
+    float scale,
+    const glm::vec4& color,
+    float maxWidth
+) const {
+    if (text.empty()) return;
+    float s = scale;
+    if (maxWidth > 10.0f) {
+        float w = font.measureTextWidth(text, s);
+        if (w > maxWidth) {
+            s = std::max(1.2f, s * (maxWidth / w));
+        }
+    }
+    font.drawText(uiShader, screenW, screenH, text, x, y, s, color);
+}
+
+void SocialPanel::renderTopRightBadge(
+    ShaderProgram& uiShader,
+    PixelFont& font,
+    int screenW,
+    int screenH
+) const {
+    if (!loggedIn_ || accountName_.empty() || screenW <= 0 || screenH <= 0) return;
+    const float fw = static_cast<float>(screenW);
+    const std::string& tag = accountName_;
+    const float sc = 2.0f;
+    const float tw = font.measureTextWidth(tag, sc);
+    const float th = font.lineHeight(sc);
+    const float bw = std::max(120.0f, tw + 24.0f);
+    const float bh = std::max(34.0f, th + 12.0f);
+    RectF badge{fw - bw - 14.0f, 12.0f, bw, bh};
+
+    drawDitherBox(uiShader, screenW, screenH, badge,
+                  glm::vec4(0.10f, 0.24f, 0.46f, 0.96f),
+                  glm::vec4(0.18f, 0.42f, 0.68f, 0.96f),
+                  glm::vec4(0.32f, 0.92f, 0.86f, 1.0f), 2.0f);
+    font.drawText(uiShader, screenW, screenH, tag,
+                  badge.x + (badge.w - tw) * 0.5f,
+                  badge.y + (badge.h - th) * 0.5f,
+                  sc, glm::vec4(0.88f, 0.99f, 1.0f, 1.0f));
+}
+
+void SocialPanel::render(
+    ShaderProgram& uiShader,
+    PixelFont& font,
+    int screenW,
+    int screenH,
+    UiLanguage lang
+) const {
+    if (!open_ || screenW <= 0 || screenH <= 0 || quadVao_ == 0) return;
+
+    const bool isAr = (lang == UiLanguage::AR);
+    const float fw = static_cast<float>(screenW);
+    const float fh = static_cast<float>(screenH);
+
+    drawDitherQuad(uiShader, screenW, screenH, 0.0f, 0.0f, fw, fh * 0.5f,
+                   glm::vec4(0.06f, 0.11f, 0.28f, 1.0f),
+                   glm::vec4(0.11f, 0.22f, 0.44f, 1.0f));
+    drawDitherQuad(uiShader, screenW, screenH, 0.0f, fh * 0.5f, fw, fh * 0.5f,
+                   glm::vec4(0.14f, 0.12f, 0.36f, 1.0f),
+                   glm::vec4(0.24f, 0.14f, 0.46f, 1.0f));
+
+    closePageRect_ = {fw - 54.0f, 14.0f, 40.0f, 40.0f};
+    drawDitherBox(uiShader, screenW, screenH, closePageRect_,
+                  glm::vec4(0.58f, 0.14f, 0.34f, 1.0f),
+                  glm::vec4(0.78f, 0.22f, 0.42f, 1.0f),
+                  glm::vec4(0.98f, 0.62f, 0.82f, 1.0f), 2.0f);
+    font.drawText(uiShader, screenW, screenH, "X",
+                  closePageRect_.x + 13.0f, closePageRect_.y + 9.0f, 2.1f,
+                  glm::vec4(1.0f, 0.96f, 0.98f, 1.0f));
+
+    if (!loggedIn_) {
+        const float boxW = std::min(460.0f, fw - 64.0f);
+        const float bx = (fw - boxW) * 0.5f;
+        const float halfW = (boxW - 10.0f) * 0.5f;
+
+        authTabLoginRect_  = {bx, fh * 0.22f, halfW, 38.0f};
+        authTabCreateRect_ = {bx + halfW + 10.0f, fh * 0.22f, halfW, 38.0f};
+
+        drawDitherBox(uiShader, screenW, screenH, authTabLoginRect_,
+                      authMode_ == AuthMode::Login ? glm::vec4(0.14f, 0.54f, 0.72f, 1.0f) : glm::vec4(0.08f, 0.16f, 0.34f, 1.0f),
+                      authMode_ == AuthMode::Login ? glm::vec4(0.24f, 0.74f, 0.86f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
+                      glm::vec4(0.58f, 0.98f, 0.94f, 1.0f), 2.0f);
+        const std::string lTxt = isAr ? "تسجيل دخول" : "LOGIN";
+        font.drawText(uiShader, screenW, screenH, lTxt,
+                      authTabLoginRect_.x + (authTabLoginRect_.w - font.measureTextWidth(lTxt, 1.7f)) * 0.5f,
+                      authTabLoginRect_.y + 9.0f, 1.7f, glm::vec4(1.0f));
+
+        drawDitherBox(uiShader, screenW, screenH, authTabCreateRect_,
+                      authMode_ == AuthMode::CreateAccount ? glm::vec4(0.44f, 0.20f, 0.72f, 1.0f) : glm::vec4(0.08f, 0.16f, 0.34f, 1.0f),
+                      authMode_ == AuthMode::CreateAccount ? glm::vec4(0.64f, 0.32f, 0.88f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
+                      glm::vec4(0.88f, 0.68f, 1.0f, 1.0f), 2.0f);
+        const std::string cTxt = isAr ? "انشاء حساب" : "CREATE ACCOUNT";
+        drawTextClipped(uiShader, font, screenW, screenH, cTxt,
+                        authTabCreateRect_.x + 8.0f, authTabCreateRect_.y + 9.0f, 1.6f,
+                        glm::vec4(1.0f), authTabCreateRect_.w - 16.0f);
+
+        authUserRect_ = {bx, fh * 0.34f, boxW, 42.0f};
+        authPassRect_ = {bx, fh * 0.45f, boxW, 42.0f};
+
+        drawDitherBox(uiShader, screenW, screenH, authUserRect_,
+                      glm::vec4(0.09f, 0.20f, 0.38f, 1.0f), glm::vec4(0.15f, 0.30f, 0.52f, 1.0f),
+                      activeInput_ == InputField::AuthUsername ? glm::vec4(0.56f, 0.98f, 0.92f, 1.0f) : glm::vec4(0.36f, 0.80f, 0.94f, 1.0f), 2.0f);
+        std::string uDisp = authUserInput_.empty()
+            ? (isAr ? "اسم الحساب..." : "ACCOUNT NAME...")
+            : (authUserInput_ + (activeInput_ == InputField::AuthUsername ? "_" : ""));
+        drawTextClipped(uiShader, font, screenW, screenH, uDisp,
+                        authUserRect_.x + 12.0f, authUserRect_.y + 10.0f, 1.8f,
+                        authUserInput_.empty() ? glm::vec4(0.65f, 0.80f, 0.96f, 1.0f) : glm::vec4(1.0f),
+                        authUserRect_.w - 24.0f);
+
+        drawDitherBox(uiShader, screenW, screenH, authPassRect_,
+                      glm::vec4(0.09f, 0.20f, 0.38f, 1.0f), glm::vec4(0.15f, 0.30f, 0.52f, 1.0f),
+                      activeInput_ == InputField::AuthPassword ? glm::vec4(0.56f, 0.98f, 0.92f, 1.0f) : glm::vec4(0.36f, 0.80f, 0.94f, 1.0f), 2.0f);
+        std::string maskedPass(authPassInput_.size(), '*');
+        std::string pDisp = maskedPass.empty()
+            ? (isAr ? "كلمة المرور (8+ احرف)..." : "PASSWORD (MIN 8 CHARS)...")
+            : (maskedPass + (activeInput_ == InputField::AuthPassword ? "_" : ""));
+        drawTextClipped(uiShader, font, screenW, screenH, pDisp,
+                        authPassRect_.x + 12.0f, authPassRect_.y + 10.0f, 1.8f,
+                        maskedPass.empty() ? glm::vec4(0.65f, 0.80f, 0.96f, 1.0f) : glm::vec4(1.0f),
+                        authPassRect_.w - 24.0f);
+
+        if (!authStatusMsg_.empty()) {
+            drawTextClipped(uiShader, font, screenW, screenH, authStatusMsg_,
+                            bx, fh * 0.54f, 1.6f, glm::vec4(1.0f, 0.58f, 0.66f, 1.0f), boxW);
+        }
+
+        authSubmitRect_ = {bx + boxW * 0.20f, fh * 0.60f, boxW * 0.60f, 46.0f};
+        drawDitherBox(uiShader, screenW, screenH, authSubmitRect_,
+                      glm::vec4(0.12f, 0.52f, 0.62f, 1.0f), glm::vec4(0.22f, 0.34f, 0.72f, 1.0f),
+                      glm::vec4(0.62f, 0.98f, 0.94f, 1.0f), 2.0f);
+        const std::string subTxt = (authMode_ == AuthMode::CreateAccount)
+            ? (isAr ? "انشاء ودخول" : "CREATE & ENTER")
+            : (isAr ? "دخول" : "ENTER");
+        font.drawText(uiShader, screenW, screenH, subTxt,
+                      authSubmitRect_.x + (authSubmitRect_.w - font.measureTextWidth(subTxt, 1.9f)) * 0.5f,
+                      authSubmitRect_.y + 12.0f, 1.9f, glm::vec4(1.0f));
+        return;
+    }
+
+    const float topY = 14.0f;
+    const float topH = 40.0f;
+    const std::string logoutLabel = isAr ? "خروج" : "LOGOUT";
+    const float logoutW = std::max(78.0f, font.measureTextWidth(logoutLabel, 1.5f) + 18.0f);
+    logoutBtnRect_ = {closePageRect_.x - logoutW - 8.0f, topY, logoutW, topH};
+
+    const std::string& acctLabel = accountName_;
+    const float badgeW = std::max(106.0f, font.measureTextWidth(acctLabel, 1.7f) + 20.0f);
+    accountBadgeRect_ = {logoutBtnRect_.x - badgeW - 8.0f, topY, badgeW, topH};
+
+    const bool compactTop = (fw < 860.0f);
+    const float tabW = compactTop ? 94.0f : 122.0f;
+    tabFriendsRect_ = {14.0f, topY, tabW, topH};
+    tabGroupsRect_  = {tabFriendsRect_.x + tabFriendsRect_.w + 6.0f, topY, tabW, topH};
+    searchIconRect_ = {tabGroupsRect_.x + tabGroupsRect_.w + 6.0f, topY, 42.0f, topH};
+
+    const float searchStartX = searchIconRect_.x + searchIconRect_.w + 6.0f;
+    const float searchAvailW = accountBadgeRect_.x - 8.0f - searchStartX;
+    if (searchOpen_ && searchAvailW >= 80.0f) {
+        searchBarRect_ = {searchStartX, topY, searchAvailW, topH};
+    } else {
+        searchBarRect_ = {0.0f, 0.0f, 0.0f, 0.0f};
+    }
+
+    drawDitherBox(uiShader, screenW, screenH, tabFriendsRect_,
+                  topTab_ == TopTab::Friends ? glm::vec4(0.14f, 0.54f, 0.72f, 1.0f) : glm::vec4(0.08f, 0.16f, 0.34f, 1.0f),
+                  topTab_ == TopTab::Friends ? glm::vec4(0.24f, 0.74f, 0.86f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
+                  topTab_ == TopTab::Friends ? glm::vec4(0.58f, 0.98f, 0.94f, 1.0f) : glm::vec4(0.46f, 0.58f, 0.86f, 1.0f), 2.0f);
+    const std::string fTxt = isAr ? "الاصدقاء" : "FRIENDS";
+    drawTextClipped(uiShader, font, screenW, screenH, fTxt,
+                    tabFriendsRect_.x + 8.0f, tabFriendsRect_.y + 10.0f, 1.7f, glm::vec4(1.0f), tabFriendsRect_.w - 16.0f);
+
+    drawDitherBox(uiShader, screenW, screenH, tabGroupsRect_,
+                  topTab_ == TopTab::Groups ? glm::vec4(0.44f, 0.20f, 0.72f, 1.0f) : glm::vec4(0.08f, 0.16f, 0.34f, 1.0f),
+                  topTab_ == TopTab::Groups ? glm::vec4(0.64f, 0.32f, 0.88f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
+                  topTab_ == TopTab::Groups ? glm::vec4(0.88f, 0.68f, 1.0f, 1.0f) : glm::vec4(0.46f, 0.58f, 0.86f, 1.0f), 2.0f);
+    const std::string gTxt = isAr ? "المجموعات" : "GROUPS";
+    drawTextClipped(uiShader, font, screenW, screenH, gTxt,
+                    tabGroupsRect_.x + 8.0f, tabGroupsRect_.y + 10.0f, 1.7f, glm::vec4(1.0f), tabGroupsRect_.w - 16.0f);
+
+    const bool flashing = (searchFlashTimer_ > 0.0f);
+    drawDitherBox(uiShader, screenW, screenH, searchIconRect_,
+                  flashing ? glm::vec4(0.26f, 0.82f, 0.88f, 1.0f) : glm::vec4(0.10f, 0.22f, 0.42f, 1.0f),
+                  flashing ? glm::vec4(0.44f, 0.96f, 0.94f, 1.0f) : glm::vec4(0.18f, 0.34f, 0.58f, 1.0f),
+                  flashing ? glm::vec4(0.92f, 1.0f, 0.98f, 1.0f) : glm::vec4(0.52f, 0.96f, 0.92f, 1.0f), 2.0f);
+    drawMagnifierIcon(uiShader, screenW, screenH, searchIconRect_,
+                      glm::vec4(0.88f, 1.0f, 0.98f, 1.0f),
+                      glm::vec4(0.56f, 0.94f, 0.90f, 1.0f));
+
+    if (searchOpen_ && searchBarRect_.w >= 80.0f) {
+        drawDitherBox(uiShader, screenW, screenH, searchBarRect_,
+                      glm::vec4(0.08f, 0.18f, 0.38f, 1.0f),
+                      glm::vec4(0.14f, 0.28f, 0.52f, 1.0f),
+                      glm::vec4(0.46f, 0.95f, 0.90f, 1.0f), 2.0f);
+        std::string sDisp = searchQuery_.empty()
+            ? (isAr ? "بحث..." : "SEARCH...")
+            : (searchQuery_ + (activeInput_ == InputField::UnifiedSearch ? "_" : ""));
+        drawTextClipped(uiShader, font, screenW, screenH, sDisp,
+                        searchBarRect_.x + 8.0f, searchBarRect_.y + 10.0f, 1.6f,
+                        searchQuery_.empty() ? glm::vec4(0.66f, 0.80f, 0.96f, 1.0f) : glm::vec4(1.0f),
+                        searchBarRect_.w - 16.0f);
+    }
+
+    drawDitherBox(uiShader, screenW, screenH, accountBadgeRect_,
+                  glm::vec4(0.12f, 0.26f, 0.52f, 1.0f),
+                  glm::vec4(0.22f, 0.44f, 0.74f, 1.0f),
+                  glm::vec4(0.48f, 0.92f, 0.96f, 1.0f), 2.0f);
+    drawTextClipped(uiShader, font, screenW, screenH, acctLabel,
+                    accountBadgeRect_.x + 10.0f, accountBadgeRect_.y + 10.0f, 1.7f,
+                    glm::vec4(0.92f, 0.99f, 1.0f, 1.0f), accountBadgeRect_.w - 20.0f);
+
+    drawDitherBox(uiShader, screenW, screenH, logoutBtnRect_,
+                  glm::vec4(0.36f, 0.14f, 0.46f, 1.0f),
+                  glm::vec4(0.54f, 0.18f, 0.52f, 1.0f),
+                  glm::vec4(0.95f, 0.64f, 0.88f, 1.0f), 2.0f);
+    drawTextClipped(uiShader, font, screenW, screenH, logoutLabel,
+                    logoutBtnRect_.x + 8.0f, logoutBtnRect_.y + 11.0f, 1.5f,
+                    glm::vec4(1.0f, 0.92f, 0.96f, 1.0f), logoutBtnRect_.w - 16.0f);
+
+    const float bodyTop = topY + topH + 12.0f;
+    const float bodyH = std::max(120.0f, fh - bodyTop - 16.0f);
+    const float leftW = std::clamp(fw * 0.35f, 220.0f, fw - 40.0f);
+    RectF leftPane{14.0f, bodyTop, leftW, bodyH};
+
+    drawDitherBox(uiShader, screenW, screenH, leftPane,
+                  glm::vec4(0.07f, 0.14f, 0.32f, 1.0f),
+                  glm::vec4(0.13f, 0.18f, 0.42f, 1.0f),
+                  glm::vec4(0.42f, 0.82f, 0.98f, 1.0f), 2.0f);
+
+    if (wizardStep_ != WizardStep::None) {
+        const float pad = 12.0f;
+        const float ix = leftPane.x + pad;
+        const float iw = leftPane.w - pad * 2.0f;
+        wizardBackRect_ = {ix, leftPane.y + leftPane.h - 42.0f, 92.0f, 34.0f};
+        wizardNextRect_ = {ix + iw - 104.0f, leftPane.y + leftPane.h - 42.0f, 104.0f, 34.0f};
+
+        if (wizardStep_ == WizardStep::Step4Loading) {
+            const std::string cLbl = isAr ? "انشاء المجموعة" : "CREATING";
+            font.drawText(uiShader, screenW, screenH, cLbl,
+                          ix + (iw - font.measureTextWidth(cLbl, 1.9f)) * 0.5f,
+                          leftPane.y + leftPane.h * 0.42f, 1.9f, glm::vec4(0.45f, 0.98f, 0.92f, 1.0f));
+            for (int d = 0; d < 3; ++d) {
+                float bob = std::sin(wizardTimer_ * 7.0f - static_cast<float>(d) * 0.9f) * 6.0f;
+                drawDitherQuad(uiShader, screenW, screenH,
+                               ix + iw * 0.5f - 24.0f + static_cast<float>(d) * 20.0f,
+                               leftPane.y + leftPane.h * 0.52f + bob,
+                               9.0f, 9.0f,
+                               glm::vec4(0.36f, 0.95f, 0.88f, 1.0f),
+                               glm::vec4(0.76f, 0.44f, 0.96f, 1.0f));
+            }
+            return;
+        }
+
+        drawDitherBox(uiShader, screenW, screenH, wizardBackRect_,
+                      glm::vec4(0.24f, 0.14f, 0.44f, 1.0f), glm::vec4(0.36f, 0.18f, 0.56f, 1.0f),
+                      glm::vec4(0.82f, 0.72f, 1.0f, 1.0f), 2.0f);
+        font.drawText(uiShader, screenW, screenH, isAr ? "رجوع" : "BACK",
+                      wizardBackRect_.x + 14.0f, wizardBackRect_.y + 8.0f, 1.6f, glm::vec4(1.0f));
+
+        const char* nxt = (wizardStep_ == WizardStep::Step3Privacy)
+            ? (isAr ? "انشاء" : "DONE")
+            : (isAr ? "التالي" : "NEXT");
+        drawDitherBox(uiShader, screenW, screenH, wizardNextRect_,
+                      glm::vec4(0.12f, 0.54f, 0.64f, 1.0f), glm::vec4(0.18f, 0.72f, 0.78f, 1.0f),
+                      glm::vec4(0.62f, 0.98f, 0.94f, 1.0f), 2.0f);
+        font.drawText(uiShader, screenW, screenH, nxt,
+                      wizardNextRect_.x + 18.0f, wizardNextRect_.y + 8.0f, 1.6f, glm::vec4(1.0f));
+
+        if (wizardStep_ == WizardStep::Step1Friends) {
+            font.drawText(uiShader, screenW, screenH, isAr ? "1. اختر الاصدقاء" : "1. INVITE FRIENDS",
+                          ix, leftPane.y + 12.0f, 1.7f, glm::vec4(0.45f, 0.98f, 0.92f, 1.0f));
+            const int cnt = std::min<int>(6, static_cast<int>(friendsList_.size()));
+            for (int i = 0; i < cnt; ++i) {
+                wizardRowRects_[i] = {ix, leftPane.y + 42.0f + static_cast<float>(i) * 36.0f, iw, 30.0f};
+                bool chk = (i < static_cast<int>(wizardFriendChecks_.size())) && wizardFriendChecks_[i];
+                drawDitherBox(uiShader, screenW, screenH, wizardRowRects_[i],
+                              chk ? glm::vec4(0.12f, 0.48f, 0.58f, 1.0f) : glm::vec4(0.09f, 0.18f, 0.38f, 1.0f),
+                              chk ? glm::vec4(0.20f, 0.68f, 0.74f, 1.0f) : glm::vec4(0.15f, 0.26f, 0.50f, 1.0f),
+                              glm::vec4(0.56f, 0.92f, 0.96f, 1.0f), 2.0f);
+                drawTextClipped(uiShader, font, screenW, screenH,
+                                (chk ? "[X] " : "[ ] ") + friendsList_[i].peerName,
+                                wizardRowRects_[i].x + 8.0f, wizardRowRects_[i].y + 7.0f, 1.6f,
+                                glm::vec4(1.0f), iw - 16.0f);
+            }
+        } else if (wizardStep_ == WizardStep::Step2Name) {
+            font.drawText(uiShader, screenW, screenH, isAr ? "2. اسم المجموعة" : "2. GROUP NAME",
+                          ix, leftPane.y + 12.0f, 1.7f, glm::vec4(0.45f, 0.98f, 0.92f, 1.0f));
+            wizardNameRect_ = {ix, leftPane.y + 64.0f, iw, 40.0f};
+            drawDitherBox(uiShader, screenW, screenH, wizardNameRect_,
+                          glm::vec4(0.10f, 0.22f, 0.44f, 1.0f), glm::vec4(0.18f, 0.34f, 0.62f, 1.0f),
+                          glm::vec4(0.56f, 0.96f, 0.92f, 1.0f), 2.0f);
+            drawTextClipped(uiShader, font, screenW, screenH,
+                            draftGroupName_ + (activeInput_ == InputField::NewGroupName ? "_" : ""),
+                            wizardNameRect_.x + 10.0f, wizardNameRect_.y + 10.0f, 1.7f,
+                            glm::vec4(1.0f), iw - 20.0f);
+        } else {
+            font.drawText(uiShader, screenW, screenH, isAr ? "3. نوع المجموعة" : "3. PRIVACY",
+                          ix, leftPane.y + 12.0f, 1.7f, glm::vec4(0.45f, 0.98f, 0.92f, 1.0f));
+            wizardPubRect_  = {ix, leftPane.y + 62.0f, iw, 38.0f};
+            wizardPrivRect_ = {ix, leftPane.y + 108.0f, iw, 38.0f};
+            drawDitherBox(uiShader, screenW, screenH, wizardPubRect_,
+                          draftGroupPublic_ ? glm::vec4(0.12f, 0.56f, 0.66f, 1.0f) : glm::vec4(0.09f, 0.16f, 0.34f, 1.0f),
+                          draftGroupPublic_ ? glm::vec4(0.22f, 0.76f, 0.82f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
+                          glm::vec4(0.56f, 0.98f, 0.94f, 1.0f), 2.0f);
+            font.drawText(uiShader, screenW, screenH, isAr ? "عامة PUBLIC" : "PUBLIC",
+                          wizardPubRect_.x + 12.0f, wizardPubRect_.y + 9.0f, 1.7f, glm::vec4(1.0f));
+
+            drawDitherBox(uiShader, screenW, screenH, wizardPrivRect_,
+                          !draftGroupPublic_ ? glm::vec4(0.46f, 0.20f, 0.76f, 1.0f) : glm::vec4(0.09f, 0.16f, 0.34f, 1.0f),
+                          !draftGroupPublic_ ? glm::vec4(0.66f, 0.34f, 0.92f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
+                          glm::vec4(0.88f, 0.68f, 1.0f, 1.0f), 2.0f);
+            font.drawText(uiShader, screenW, screenH, isAr ? "خاصة PRIVATE" : "PRIVATE",
+                          wizardPrivRect_.x + 12.0f, wizardPrivRect_.y + 9.0f, 1.7f, glm::vec4(1.0f));
+        }
+        return;
+    }
+
+    float listStartY = leftPane.y + 12.0f;
+    if (topTab_ == TopTab::Groups) {
+        leftCreateGroupRect_ = {leftPane.x + 12.0f, listStartY, leftPane.w - 24.0f, 34.0f};
+        drawDitherBox(uiShader, screenW, screenH, leftCreateGroupRect_,
+                      glm::vec4(0.38f, 0.18f, 0.68f, 1.0f),
+                      glm::vec4(0.16f, 0.48f, 0.72f, 1.0f),
+                      glm::vec4(0.76f, 0.92f, 1.00f, 1.0f), 2.0f);
+        const std::string cBtn = isAr ? "+ مجموعة جديدة" : "+ NEW GROUP";
+        font.drawText(uiShader, screenW, screenH, cBtn,
+                      leftCreateGroupRect_.x + 12.0f, leftCreateGroupRect_.y + 8.0f, 1.6f, glm::vec4(1.0f));
+        listStartY += 44.0f;
+    }
+
+    if (searchOpen_ && !searchQuery_.empty()) {
+        auto hits = computeSearchHits();
+        if (hits.empty()) {
+            const std::string emptyLbl = isAr ? "فارغ" : "EMPTY";
+            const float ew = font.measureTextWidth(emptyLbl, 2.2f);
+            const float eh = font.lineHeight(2.2f);
+            font.drawText(uiShader, screenW, screenH, emptyLbl,
+                          leftPane.x + (leftPane.w - ew) * 0.5f,
+                          listStartY + ((leftPane.y + leftPane.h - listStartY) - eh) * 0.5f,
+                          2.2f, glm::vec4(0.68f, 0.84f, 1.00f, 1.0f));
+        } else {
+            const int drawH = std::min<int>(6, static_cast<int>(hits.size()));
+            for (int i = 0; i < drawH; ++i) {
+                searchResultRects_[i] = {
+                    leftPane.x + 12.0f,
+                    listStartY + static_cast<float>(i) * 42.0f,
+                    leftPane.w - 24.0f,
+                    36.0f
+                };
+                drawDitherBox(uiShader, screenW, screenH, searchResultRects_[i],
+                              glm::vec4(0.14f, 0.24f, 0.54f, 1.0f),
+                              glm::vec4(0.28f, 0.18f, 0.62f, 1.0f),
+                              glm::vec4(0.64f, 0.98f, 0.94f, 1.0f), 2.0f);
+                std::string label = hits[i].label + (hits[i].isGroup ? " [GROUP]" : " [USER]");
+                drawTextClipped(uiShader, font, screenW, screenH, label,
+                                searchResultRects_[i].x + 10.0f, searchResultRects_[i].y + 9.0f, 1.7f,
+                                glm::vec4(1.0f), searchResultRects_[i].w - 20.0f);
+            }
+        }
+    } else {
+        const int count = (topTab_ == TopTab::Friends)
+            ? static_cast<int>(friendsList_.size())
+            : static_cast<int>(groupsList_.size());
+
+        if (count == 0) {
+            const std::string emptyLbl = isAr ? "فارغ" : "EMPTY";
+            const float ew = font.measureTextWidth(emptyLbl, 2.2f);
+            const float eh = font.lineHeight(2.2f);
+            font.drawText(uiShader, screenW, screenH, emptyLbl,
+                          leftPane.x + (leftPane.w - ew) * 0.5f,
+                          listStartY + ((leftPane.y + leftPane.h - listStartY) - eh) * 0.5f,
+                          2.2f, glm::vec4(0.68f, 0.84f, 1.00f, 1.0f));
+        } else {
+            const int drawN = std::min<int>(6, count);
+            for (int i = 0; i < drawN; ++i) {
+                leftItemRects_[i] = {
+                    leftPane.x + 12.0f,
+                    listStartY + static_cast<float>(i) * 42.0f,
+                    leftPane.w - 24.0f,
+                    36.0f
+                };
+                bool active = (topTab_ == TopTab::Friends) ? (i == selectedFriendIdx_) : (i == selectedGroupIdx_);
+                drawDitherBox(uiShader, screenW, screenH, leftItemRects_[i],
+                              active ? glm::vec4(0.14f, 0.52f, 0.68f, 1.0f) : glm::vec4(0.09f, 0.18f, 0.38f, 1.0f),
+                              active ? glm::vec4(0.24f, 0.72f, 0.84f, 1.0f) : glm::vec4(0.16f, 0.26f, 0.50f, 1.0f),
+                              active ? glm::vec4(0.64f, 0.98f, 0.94f, 1.0f) : glm::vec4(0.46f, 0.64f, 0.92f, 1.0f), 2.0f);
+
+                const std::string& label = (topTab_ == TopTab::Friends)
+                    ? friendsList_[i].peerName
+                    : (groupsList_[i].peerName + " (" + std::to_string(groupsList_[i].members.size()) + ")");
+                drawTextClipped(uiShader, font, screenW, screenH, label,
+                                leftItemRects_[i].x + 10.0f, leftItemRects_[i].y + 9.0f, 1.7f,
+                                glm::vec4(1.0f), leftItemRects_[i].w - 20.0f);
+            }
+        }
+    }
+
+    const DirectThread* th = currentThread();
+    if (th == nullptr) {
+        return;
+    }
+
+    const float rightX = leftPane.x + leftPane.w + 14.0f;
+    const float rightW = std::max(160.0f, (fw - 14.0f) - rightX);
+    RectF rightPane{rightX, bodyTop, rightW, bodyH};
+
+    drawDitherBox(uiShader, screenW, screenH, rightPane,
+                  glm::vec4(0.08f, 0.12f, 0.28f, 1.0f),
+                  glm::vec4(0.15f, 0.14f, 0.38f, 1.0f),
+                  glm::vec4(0.66f, 0.54f, 0.98f, 1.0f), 2.0f);
+
+    const float addW = (topTab_ == TopTab::Groups) ? 36.0f : 0.0f;
+    chatHeaderRect_ = {
+        rightPane.x + 12.0f,
+        rightPane.y + 10.0f,
+        std::max(80.0f, rightPane.w - 24.0f - (addW > 0.0f ? (addW + 8.0f) : 0.0f)),
+        38.0f
+    };
+    drawDitherBox(uiShader, screenW, screenH, chatHeaderRect_,
+                  glm::vec4(0.12f, 0.26f, 0.50f, 1.0f),
+                  glm::vec4(0.24f, 0.18f, 0.54f, 1.0f),
+                  glm::vec4(0.54f, 0.95f, 0.90f, 1.0f), 2.0f);
+
+    std::string hTitle = th->peerName + "  [" + std::to_string(th->members.size()) + "]";
+    drawTextClipped(uiShader, font, screenW, screenH, hTitle,
+                    chatHeaderRect_.x + 12.0f, chatHeaderRect_.y + 9.0f, 1.8f,
+                    glm::vec4(0.92f, 0.99f, 1.0f, 1.0f), chatHeaderRect_.w - 24.0f);
+
+    if (topTab_ == TopTab::Groups) {
+        chatAddMemberRect_ = {chatHeaderRect_.x + chatHeaderRect_.w + 8.0f, rightPane.y + 10.0f, addW, 38.0f};
+        drawDitherBox(uiShader, screenW, screenH, chatAddMemberRect_,
+                      glm::vec4(0.14f, 0.56f, 0.64f, 1.0f),
+                      glm::vec4(0.22f, 0.74f, 0.76f, 1.0f),
+                      glm::vec4(0.68f, 1.00f, 0.94f, 1.0f), 2.0f);
+        font.drawText(uiShader, screenW, screenH, "+",
+                      chatAddMemberRect_.x + 11.0f, chatAddMemberRect_.y + 8.0f, 2.0f, glm::vec4(1.0f));
+    }
+
+    if (membersModalOpen_) {
+        RectF memBox{rightPane.x + 18.0f, rightPane.y + 54.0f, rightPane.w - 36.0f, 96.0f};
+        drawDitherBox(uiShader, screenW, screenH, memBox,
+                      glm::vec4(0.14f, 0.18f, 0.42f, 1.0f),
+                      glm::vec4(0.28f, 0.16f, 0.56f, 1.0f),
+                      glm::vec4(0.88f, 0.68f, 1.00f, 1.0f), 2.0f);
+        std::string joinedMembers;
+        for (size_t i = 0; i < th->members.size(); ++i) {
+            if (i > 0) joinedMembers += ", ";
+            joinedMembers += th->members[i];
+        }
+        drawTextClipped(uiShader, font, screenW, screenH, joinedMembers,
+                        memBox.x + 12.0f, memBox.y + 14.0f, 1.7f,
+                        glm::vec4(0.95f, 0.92f, 1.00f, 1.0f), memBox.w - 24.0f);
+    }
+
+    const float barH = 40.0f;
+    const float barY = rightPane.y + rightPane.h - barH - 12.0f;
+    const float plusW = 40.0f;
+    const float sendW = 72.0f;
+    chatPlusRect_  = {rightPane.x + 12.0f, barY, plusW, barH};
+    chatSendRect_  = {rightPane.x + rightPane.w - 12.0f - sendW, barY, sendW, barH};
+    chatInputRect_ = {
+        chatPlusRect_.x + plusW + 8.0f,
+        barY,
+        std::max(80.0f, chatSendRect_.x - (chatPlusRect_.x + plusW + 8.0f) - 8.0f),
+        barH
+    };
+
+    const float msgTop = rightPane.y + 56.0f;
+    const float msgAreaH = std::max(60.0f, barY - 12.0f - msgTop);
+    int firstMsg = std::max(0, static_cast<int>(th->messages.size()) - 4);
+    float curY = msgTop;
+    for (size_t i = static_cast<size_t>(firstMsg); i < th->messages.size(); ++i) {
+        const auto& m = th->messages[i];
+        std::string content = (m.tag.empty() ? "" : (m.tag + " ")) + m.text;
+        if (m.isPoll) {
+            content += " [A:" + std::to_string(m.votesA) + " B:" + std::to_string(m.votesB) + "]";
+        }
+        float bw = std::clamp(font.measureTextWidth(content, 1.7f) + 28.0f, 140.0f, rightPane.w * 0.74f);
+        float bh = 32.0f;
+        if (curY + bh > msgTop + msgAreaH) break;
+
+        float bx = m.fromSelf ? (rightPane.x + rightPane.w - 14.0f - bw) : (rightPane.x + 14.0f);
+        RectF bubble{bx, curY, bw, bh};
+
+        if (m.fromSelf) {
+            drawDitherBox(uiShader, screenW, screenH, bubble,
+                          glm::vec4(0.14f, 0.62f, 0.88f, 1.0f),
+                          glm::vec4(0.34f, 0.84f, 0.98f, 1.0f),
+                          glm::vec4(0.76f, 0.98f, 1.00f, 1.0f), 2.0f);
+            drawTextClipped(uiShader, font, screenW, screenH, content,
+                            bubble.x + 10.0f, bubble.y + 8.0f, 1.7f,
+                            glm::vec4(0.05f, 0.12f, 0.24f, 1.0f), bubble.w - 20.0f);
+        } else {
+            drawDitherBox(uiShader, screenW, screenH, bubble,
+                          glm::vec4(0.08f, 0.56f, 0.42f, 1.0f),
+                          glm::vec4(0.18f, 0.78f, 0.56f, 1.0f),
+                          glm::vec4(0.62f, 1.00f, 0.82f, 1.0f), 2.0f);
+            drawTextClipped(uiShader, font, screenW, screenH, content,
+                            bubble.x + 10.0f, bubble.y + 8.0f, 1.7f,
+                            glm::vec4(0.04f, 0.16f, 0.12f, 1.0f), bubble.w - 20.0f);
+        }
+        curY += bh + 8.0f;
+    }
+
+    if (pollModalOpen_) {
+        pollBoxRect_    = {chatPlusRect_.x, barY - 46.0f, chatInputRect_.w, 38.0f};
+        pollSubmitRect_ = {chatSendRect_.x, barY - 46.0f, chatSendRect_.w, 38.0f};
+        drawDitherBox(uiShader, screenW, screenH, pollBoxRect_,
+                      glm::vec4(0.12f, 0.24f, 0.48f, 1.0f), glm::vec4(0.22f, 0.36f, 0.64f, 1.0f),
+                      glm::vec4(0.56f, 0.98f, 0.92f, 1.0f), 2.0f);
+        drawTextClipped(uiShader, font, screenW, screenH,
+                        draftPollQ_ + (activeInput_ == InputField::PollQuestion ? "_" : ""),
+                        pollBoxRect_.x + 8.0f, pollBoxRect_.y + 9.0f, 1.6f, glm::vec4(1.0f), pollBoxRect_.w - 16.0f);
+        drawDitherBox(uiShader, screenW, screenH, pollSubmitRect_,
+                      glm::vec4(0.12f, 0.58f, 0.64f, 1.0f), glm::vec4(0.22f, 0.76f, 0.76f, 1.0f),
+                      glm::vec4(0.68f, 1.00f, 0.94f, 1.0f), 2.0f);
+        font.drawText(uiShader, screenW, screenH, "POLL",
+                      pollSubmitRect_.x + 14.0f, pollSubmitRect_.y + 9.0f, 1.6f, glm::vec4(1.0f));
+    }
+
+    if (plusMenuOpen_) {
+        const char* optsEn[4] = {"FILE", "IMAGE", "CAMERA", "CREATE POLL"};
+        const char* optsAr[4] = {"اختيار ملف", "اختيار صورة", "التصوير بالكاميرا", "انشاء تصويت"};
+        const float menuW = 190.0f;
+        const float itemH = 30.0f;
+        const float menuH = itemH * 4.0f + 12.0f;
+        RectF menuBg{chatPlusRect_.x, barY - menuH - 6.0f, menuW, menuH};
+        drawDitherBox(uiShader, screenW, screenH, menuBg,
+                      glm::vec4(0.10f, 0.16f, 0.38f, 1.0f),
+                      glm::vec4(0.24f, 0.14f, 0.52f, 1.0f),
+                      glm::vec4(0.64f, 0.96f, 0.92f, 1.0f), 2.0f);
+        for (int op = 0; op < 4; ++op) {
+            plusOptionRects_[op] = {menuBg.x + 6.0f, menuBg.y + 6.0f + static_cast<float>(op) * itemH, menuW - 12.0f, itemH - 4.0f};
+            drawDitherBox(uiShader, screenW, screenH, plusOptionRects_[op],
+                          glm::vec4(0.14f, 0.26f, 0.52f, 1.0f), glm::vec4(0.32f, 0.18f, 0.62f, 1.0f),
+                          glm::vec4(0.76f, 0.84f, 1.00f, 1.0f), 2.0f);
+            drawTextClipped(uiShader, font, screenW, screenH, isAr ? optsAr[op] : optsEn[op],
+                            plusOptionRects_[op].x + 10.0f, plusOptionRects_[op].y + 6.0f, 1.5f,
+                            glm::vec4(1.0f), plusOptionRects_[op].w - 20.0f);
+        }
+    }
+
+    drawDitherBox(uiShader, screenW, screenH, chatPlusRect_,
+                  glm::vec4(0.38f, 0.18f, 0.72f, 1.0f), glm::vec4(0.18f, 0.52f, 0.78f, 1.0f),
+                  glm::vec4(0.78f, 0.96f, 1.00f, 1.0f), 2.0f);
+    font.drawText(uiShader, screenW, screenH, "+",
+                  chatPlusRect_.x + 13.0f, chatPlusRect_.y + 9.0f, 2.0f, glm::vec4(1.0f));
+
+    drawDitherBox(uiShader, screenW, screenH, chatInputRect_,
+                  glm::vec4(0.09f, 0.20f, 0.40f, 1.0f), glm::vec4(0.16f, 0.32f, 0.56f, 1.0f),
+                  activeInput_ == InputField::ChatMessage ? glm::vec4(0.56f, 0.98f, 0.92f, 1.0f) : glm::vec4(0.48f, 0.68f, 0.94f, 1.0f), 2.0f);
+    drawTextClipped(uiShader, font, screenW, screenH,
+                    draftMessage_ + (activeInput_ == InputField::ChatMessage ? "_" : ""),
+                    chatInputRect_.x + 10.0f, chatInputRect_.y + 10.0f, 1.7f,
+                    glm::vec4(1.0f), chatInputRect_.w - 20.0f);
+
+    drawDitherBox(uiShader, screenW, screenH, chatSendRect_,
+                  glm::vec4(0.10f, 0.56f, 0.64f, 1.0f), glm::vec4(0.20f, 0.76f, 0.76f, 1.0f),
+                  glm::vec4(0.68f, 1.00f, 0.94f, 1.0f), 2.0f);
+    const std::string snd = isAr ? "ارسل" : "SEND";
+    font.drawText(uiShader, screenW, screenH, snd,
+                  chatSendRect_.x + (chatSendRect_.w - font.measureTextWidth(snd, 1.7f)) * 0.5f,
+                  chatSendRect_.y + 10.0f, 1.7f, glm::vec4(1.0f));
+}

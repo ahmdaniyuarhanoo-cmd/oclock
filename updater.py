@@ -200,7 +200,7 @@ class SilentUpdater:
             if not entry:
                 return False
 
-            pkg_url = str(entry.get("url", "")).strip()
+            pkg_url = str(entry.get("url") or entry.get("file_name") or "").strip()
             if not pkg_url:
                 return False
             if not pkg_url.startswith(("http://", "https://")):

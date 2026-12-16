@@ -1,3 +1,4 @@
+// main_menu.hpp
 #pragma once
 
 #if defined(__ANDROID__) || defined(USE_GLES3)
@@ -6,7 +7,9 @@
     #include <GL/glew.h>
 #endif
 
+#include "pixel_font.hpp"
 #include "shader.hpp"
+#include "social_panel.hpp"
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <string>
@@ -32,9 +35,9 @@ public:
 
     enum class Tab {
         Info = 0,     // INFO — السهم لليمين (0°)
-        Updates = 1,  // NEWS — السهم للأسفل (+90°)
+        Updates = 1,  // UPDATES — السهم للأسفل (+90°)
         Help = 2,     // HELP — السهم لليسار (180°)
-        Worlds = 3    // MAPS — السهم للأعلى (-90°)
+        Worlds = 3    // WORLDS — السهم للأعلى (-90°)
     };
 
     MainMenu() = default;
@@ -47,7 +50,6 @@ public:
     void layout(int screenW, int screenH);
     void update(float elapsedSec);
 
-    // تعيد true مرة واحدة فقط عند انتهاء مشهد التوهج (0.9 ثانية)
     bool consumeLaunchReady();
     bool isLaunchSequenceActive() const { return launchActive_; }
 
@@ -55,10 +57,10 @@ public:
     bool onFingerDown(int64_t fingerId, float normX, float normY, int screenW, int screenH);
     bool onFingerUp(int64_t fingerId, float normX, float normY, int screenW, int screenH);
 
-    // دعم إدخال نص لوحة مفاتيح الهاتف (SDL_TEXTINPUT / Backspace)
     void handleTextInput(const char* utf8Text);
     void handleBackspace();
     bool isEditingName() const { return editingName_; }
+    bool isSocialOpen() const { return socialPanel_.isOpen(); }
     void stopTextEditing();
 
     void render(ShaderProgram& uiShader, int screenW, int screenH, double mouseX, double mouseY) const;
@@ -66,6 +68,7 @@ public:
     unsigned int selectedSeed() const { return selectedSeed_; }
     const std::string& selectedWorldName() const { return selectedWorldName_; }
     Tab activeTab() const { return activeTab_; }
+    UiLanguage language() const { return lang_; }
 
 private:
     struct RectF {
@@ -91,11 +94,16 @@ private:
     static constexpr int WATCH_TEX_SIZE = 192;
     static constexpr int SUBDIAL_TEX_SIZE = 64;
     static constexpr float LAUNCH_GLOW_DURATION = 0.9f;
+    static constexpr float UI_SCALE_1_7X = 1.7f;
 
     int screenW_ = 1280;
     int screenH_ = 720;
     float elapsedSec_ = 0.0f;
     bool hasLastElapsed_ = false;
+
+    UiLanguage lang_ = UiLanguage::EN;
+    mutable PixelFont font_;
+    mutable SocialPanel socialPanel_;
 
     GLuint quadVao_ = 0;
     GLuint quadVbo_ = 0;
@@ -108,11 +116,9 @@ private:
     float pointerRad_ = 0.0f;
     float targetPointerRad_ = 0.0f;
 
-    // حالة فتح وطيّ لوحة PANEL في منتصف اليمين
     bool panelExpanded_ = false;
     float panelExpandAnim_ = 0.0f;
 
-    // حالة مشهد التوهج عند بدء اللعب (0.9 ثانية)
     bool launchActive_ = false;
     float launchTimer_ = 0.0f;
     float launchGlow_ = 0.0f;
@@ -126,35 +132,36 @@ private:
     unsigned int nextCustomSeed_ = 7042u;
     unsigned int customCounter_ = 1u;
 
-    // خانة اسم العالم الجديد وتعديل الاسم
     std::string draftWorldName_ = "NEW WORLD 1";
     bool editingName_ = false;
 
     std::vector<Sparkle> sparkles_;
     std::vector<BgStar> bgStars_;
 
-    // هندسة الساعة الفلكية العملاقة على اليسار
     float watchCx_ = 0.0f;
     float watchCy_ = 0.0f;
     float watchR_ = 0.0f;
     float dialR_ = 0.0f;
 
-    // هندسة ساعة البوصلة الفرعية الدائرية داخل الميناء
     float subCx_ = 0.0f;
     float subCy_ = 0.0f;
     float subR_ = 0.0f;
 
-    // زر PANEL المطوي في منتصف الجانب الأيمن
-    RectF collapsedPanelBtnRect_{};
+    // زر EN / AR في أسفل يمين الشاشة
+    RectF langBtnRect_{};
 
-    // لوحة اليمين المفتوحة
+    // زر PANEL وزر SOCIAL بجانب بعضهما في منتصف الجانب الأيمن
+    RectF collapsedPanelBtnRect_{};
+    RectF collapsedSocialBtnRect_{};
+
+    // لوحة ملء الشاشة المفتوحة
     RectF panelRect_{};
     RectF tabRects_[4]{};
     RectF collapseBtnRect_{};
     RectF exitCornerRect_{};
     RectF contentBoxRect_{};
 
-    // عناصر تبويب العوالم (MAPS / WORLDS)
+    // عناصر تبويب العوالم (WORLDS)
     RectF nameInputRect_{};
     RectF renameBtnRect_{};
     RectF createWorldRect_{};
@@ -221,7 +228,6 @@ private:
         float borderPx
     ) const;
 
-    // خط بكسلي 5x7
     static const uint8_t* glyph5x7(char c);
     float measureText5x7(const std::string& text, float pxSize, float letterSpacingPx = 1.5f) const;
     void drawText5x7(
@@ -339,6 +345,14 @@ private:
         float size,
         const glm::vec4& starCol,
         const glm::vec4& ringCol
+    ) const;
+
+    void renderLanguageToggle(
+        ShaderProgram& uiShader,
+        int screenW,
+        int screenH,
+        float mx,
+        float my
     ) const;
 
     void renderCollapsedPanelButton(

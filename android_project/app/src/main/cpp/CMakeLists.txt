@@ -46,6 +46,9 @@ set(ENGINE_SOURCES
     "${ENGINE_CPP_DIR}/pause_menu.cpp"
     "${ENGINE_CPP_DIR}/renderer_utils.cpp"
     "${ENGINE_CPP_DIR}/hud_buttons.cpp"
+    "${ENGINE_CPP_DIR}/pixel_font.cpp"
+    "${ENGINE_CPP_DIR}/social_panel.cpp"
+    "${ENGINE_CPP_DIR}/network_social.cpp"
 )
 
 add_library(main SHARED ${ENGINE_SOURCES})

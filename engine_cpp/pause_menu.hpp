@@ -1,25 +1,21 @@
-// pause_menu.hpp
 #pragma once
-#include "shader.hpp"
+
 #if defined(__ANDROID__) || defined(USE_GLES3)
-    #include <GLES3/gl3.h>
+#include <GLES3/gl3.h>
 #else
-    #include <GL/glew.h>
+#include <GL/glew.h>
 #endif
+
+#include "shader.hpp"
+#include <glm/glm.hpp>
+#include <string>
 
 class PauseMenu {
 public:
     enum class Action {
-        None = 0,
-        Resume = 1,
-        Exit = 2
-    };
-
-    struct Rect2D {
-        float x = 0.0f;
-        float y = 0.0f;
-        float w = 0.0f;
-        float h = 0.0f;
+        None,
+        Resume,
+        Exit
     };
 
     PauseMenu() = default;
@@ -28,23 +24,27 @@ public:
     PauseMenu(const PauseMenu&) = delete;
     PauseMenu& operator=(const PauseMenu&) = delete;
 
-    void init();
+    bool init();
+    bool isOpen() const { return open_; }
+    void setOpen(bool open) { open_ = open; }
+    void toggle() { open_ = !open_; }
 
-    bool isOpen() const { return isOpen_; }
-    void setOpen(bool open) { isOpen_ = open; }
-    void toggle() { isOpen_ = !isOpen_; }
-
-    Action handleClick(double mouseX, double mouseY, int screenW, int screenH) const;
+    Action handleClick(double px, double py, int screenW, int screenH);
     void render(ShaderProgram& uiShader, int screenW, int screenH, double mouseX, double mouseY) const;
 
 private:
-    bool isOpen_ = false;
-    GLuint vao_ = 0;
-    GLuint vbo_ = 0;
+    struct Rect {
+        float x = 0.0f;
+        float y = 0.0f;
+        float w = 0.0f;
+        float h = 0.0f;
+    };
 
-    void computeLayout(int screenW, int screenH, Rect2D& panel, Rect2D& resumeBtn, Rect2D& exitBtn) const;
-    void drawRect(ShaderProgram& uiShader, float x, float y, float w, float h,
-                  float r, float g, float b, float a) const;
-    void drawBorder(ShaderProgram& uiShader, float x, float y, float w, float h, float thickness,
-                    float r, float g, float b, float a) const;
+    bool open_ = false;
+    GLuint quadVao_ = 0;
+    GLuint quadVbo_ = 0;
+
+    void computeButtons(int screenW, int screenH, Rect& resumeRect, Rect& exitRect) const;
+    void drawQuad(ShaderProgram& uiShader, int screenW, int screenH, float x, float y, float w, float h, const glm::vec4& color) const;
+    void drawButtonLabel(ShaderProgram& uiShader, int screenW, int screenH, const std::string& text, const Rect& btn, const glm::vec4& col) const;
 };

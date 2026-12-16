@@ -480,19 +480,22 @@ int main(int argc, char** argv) {
                     if (ev.key.repeat == 0) {
                         SDL_Scancode sc = ev.key.keysym.scancode;
                         if (gameState == GameState::MainMenu) {
-                            if (sc == SDL_SCANCODE_BACKSPACE && mainMenu.isEditingName()) {
+                            if (sc == SDL_SCANCODE_BACKSPACE &&
+                                (mainMenu.isEditingName() || mainMenu.isSocialOpen())) {
                                 mainMenu.handleBackspace();
                                 break;
                             }
                             if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) {
                                 if (mainMenu.isEditingName()) {
                                     mainMenu.stopTextEditing();
-                                } else {
+                                } else if (!mainMenu.isSocialOpen()) {
                                     startWorldWithSeed(mainMenu.selectedSeed());
                                 }
                                 break;
                             }
-                            if (sc == SDL_SCANCODE_SPACE && !mainMenu.isEditingName()) {
+                            if (sc == SDL_SCANCODE_SPACE &&
+                                !mainMenu.isEditingName() &&
+                                !mainMenu.isSocialOpen()) {
                                 startWorldWithSeed(mainMenu.selectedSeed());
                                 break;
                             }
@@ -503,7 +506,7 @@ int main(int argc, char** argv) {
                                     running = false;
                                 }
                             }
-                            break;        
+                            break;
                         }
     #if !defined(__ANDROID__)
                         if (sc == SDL_SCANCODE_ESCAPE) {

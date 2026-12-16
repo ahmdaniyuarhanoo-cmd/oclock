@@ -1,3 +1,4 @@
+// main_menu.cpp
 #include "main_menu.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <SDL.h>
@@ -66,8 +67,8 @@ constexpr GlyphEntry FONT_5X7[] = {
     {'S', {0x78, 0x80, 0x80, 0x70, 0x08, 0x08, 0xF0}},
     {'T', {0xF8, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20}},
     {'U', {0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70}},
-    {'V', {0x88, 0x88, 0x88, 0x88, 0x88, 0x50, 0x20}},
-    {'W', {0x88, 0x88, 0x88, 0xA8, 0xA8, 0xD8, 0x88}},
+    {'V', {0x88, 0x88, 0x88, 0x88, 0x50, 0x50, 0x20}},
+    {'W', {0x88, 0x88, 0x88, 0x88, 0xA8, 0xD8, 0x88}},
     {'X', {0x88, 0x88, 0x50, 0x20, 0x50, 0x88, 0x88}},
     {'Y', {0x88, 0x88, 0x50, 0x20, 0x20, 0x20, 0x20}},
     {'Z', {0xF8, 0x08, 0x10, 0x20, 0x40, 0x80, 0xF8}},
@@ -118,7 +119,6 @@ std::string sanitizeWorldName(const std::string& raw) {
     return out;
 }
 
-// لوحات ألوان ثابتة لكل تبويب بدون تقلب عشوائي
 struct DialPalette {
     glm::vec3 center;
     glm::vec3 mid;
@@ -240,6 +240,9 @@ bool MainMenu::init() {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 
+    font_.init();
+    socialPanel_.init();
+
     unsigned int rngState = 20261210u;
     auto nextRand01 = [&]() -> float {
         rngState = rngState * 1664525u + 1013904223u;
@@ -305,10 +308,10 @@ bool MainMenu::init() {
 
 float MainMenu::targetAngleForTab(Tab t) {
     switch (t) {
-        case Tab::Info:    return 0.0f;         // لليمين (0°)
-        case Tab::Updates: return PI_F * 0.5f;   // للأسفل (+90°)
-        case Tab::Help:    return PI_F;          // لليسار (180°)
-        case Tab::Worlds:  return -PI_F * 0.5f;  // للأعلى (-90°)
+        case Tab::Info:    return 0.0f;
+        case Tab::Updates: return PI_F * 0.5f;
+        case Tab::Help:    return PI_F;
+        case Tab::Worlds:  return -PI_F * 0.5f;
         default:           return 0.0f;
     }
 }
@@ -322,6 +325,7 @@ void MainMenu::setPanelExpanded(bool expanded) {
 
 void MainMenu::beginLaunchSequence() {
     stopTextEditing();
+    socialPanel_.setOpen(false);
     if (!launchActive_) {
         launchActive_ = true;
         launchTimer_ = 0.0f;
@@ -346,7 +350,7 @@ void MainMenu::setEditingName(bool enable) {
     editingName_ = enable;
     if (editingName_) {
         SDL_StartTextInput();
-    } else {
+    } else if (!socialPanel_.isOpen()) {
         SDL_StopTextInput();
     }
 }
@@ -356,7 +360,12 @@ void MainMenu::stopTextEditing() {
 }
 
 void MainMenu::handleTextInput(const char* utf8Text) {
-    if (!editingName_ || utf8Text == nullptr) return;
+    if (utf8Text == nullptr) return;
+    if (socialPanel_.isOpen()) {
+        socialPanel_.handleTextInput(utf8Text);
+        return;
+    }
+    if (!editingName_) return;
     for (const char* p = utf8Text; *p != '\0'; ++p) {
         unsigned char uc = static_cast<unsigned char>(*p);
         if (uc >= 32 && uc <= 126) {
@@ -368,6 +377,10 @@ void MainMenu::handleTextInput(const char* utf8Text) {
 }
 
 void MainMenu::handleBackspace() {
+    if (socialPanel_.isOpen()) {
+        socialPanel_.handleBackspace();
+        return;
+    }
     if (!editingName_) return;
     if (!draftWorldName_.empty()) {
         draftWorldName_.pop_back();
@@ -393,8 +406,8 @@ void MainMenu::update(float elapsedSec) {
         hasLastElapsed_ = true;
     }
     elapsedSec_ = elapsedSec;
+    socialPanel_.update(dt);
 
-    // حركة توسّع وطيّ ناعمة للوحة PANEL
     const float targetExpand = panelExpanded_ ? 1.0f : 0.0f;
     const float expandAlpha = 1.0f - std::exp(-11.0f * dt);
     panelExpandAnim_ += (targetExpand - panelExpandAnim_) * expandAlpha;
@@ -402,11 +415,9 @@ void MainMenu::update(float elapsedSec) {
         panelExpandAnim_ = targetExpand;
     }
 
-    // دوران سهم ماين كرافت بنعومة نحو التبويب المختار فقط
     const float ptrAlpha = 1.0f - std::exp(-8.5f * dt);
     pointerRad_ += shortestAngleDiff(targetPointerRad_, pointerRad_) * ptrAlpha;
 
-    // مشهد التوهج المتصاعد عند الدخول للعالم لمدة 0.9 ثانية
     if (launchActive_) {
         launchTimer_ += dt;
         float progress = std::clamp(launchTimer_ / LAUNCH_GLOW_DURATION, 0.0f, 1.0f);
@@ -521,41 +532,54 @@ void MainMenu::layout(int screenW, int screenH) {
     subCy_ = watchCy_ + std::sin(subAng) * (dialR_ * 0.54f);
     subR_ = std::max(24.0f, dialR_ * 0.22f);
 
-    // 3. زر PANEL المطوي في منتصف الجانب الأيمن
-    const float pillW = std::clamp(fw * 0.21f, 156.0f, 230.0f);
-    const float pillH = std::clamp(fh * 0.14f, 54.0f, 74.0f);
-    const float rightMargin = std::clamp(fw * 0.03f, 16.0f, 32.0f);
-    collapsedPanelBtnRect_ = {
+    // 3. زر EN / AR في أسفل يمين الشاشة بتناسق مع الساعة
+    const float langW = 108.0f * UI_SCALE_1_7X;
+    const float langH = 36.0f * UI_SCALE_1_7X;
+    const float rightMargin = std::clamp(fw * 0.025f, 14.0f, 28.0f);
+    const float bottomMargin = std::clamp(fh * 0.03f, 14.0f, 26.0f);
+    langBtnRect_ = {
+        fw - langW - rightMargin,
+        fh - langH - bottomMargin,
+        langW,
+        langH
+    };
+
+    // 4. زر PANEL وزر SOCIAL بجانب بعضهما في منتصف الجانب الأيمن (مكبران 1.7x)
+    const float pillW = std::clamp(fw * 0.145f, 118.0f, 175.0f) * UI_SCALE_1_7X;
+    const float pillH = std::clamp(fh * 0.105f, 42.0f, 56.0f) * UI_SCALE_1_7X;
+    const float btnGap = 10.0f * UI_SCALE_1_7X;
+    const float midY = (fh - pillH) * 0.5f;
+
+    collapsedSocialBtnRect_ = {
         fw - pillW - rightMargin,
-        (fh - pillH) * 0.5f,
+        midY,
+        pillW,
+        pillH
+    };
+    collapsedPanelBtnRect_ = {
+        collapsedSocialBtnRect_.x - pillW - btnGap,
+        midY,
         pillW,
         pillH
     };
 
-    // 4. اللوحة المفتوحة على اليمين
-    const float margin = std::clamp(fw * 0.02f, 12.0f, 22.0f);
-    const float panelX = std::max(watchCx_ + watchR_ * 0.56f, fw * 0.43f);
-    const float panelW = std::max(260.0f, fw - panelX - margin);
-    const float panelY = margin;
-    const float panelH = std::max(220.0f, fh - margin * 2.0f);
-    panelRect_ = {panelX, panelY, panelW, panelH};
+    // 5. اللوحة المفتوحة تغطي الشاشة بأكملها ليبقى القرص الفلكي واضحاً خلف الشفافية 0.52
+    panelRect_ = {0.0f, 0.0f, fw, fh};
 
-    const float pad = 12.0f;
-    const float innerX = panelX + pad;
-    const float innerW = std::max(180.0f, panelW - pad * 2.0f);
+    const float pad = 16.0f * UI_SCALE_1_7X;
+    const float innerX = pad;
+    const float innerW = std::max(220.0f, fw - pad * 2.0f);
 
-    // أزرار الزاوية العلوية اليمنى: طيّ اللوحة (-) وخروج (باب)
-    const float topBtnSz = std::clamp(panelH * 0.10f, 32.0f, 40.0f);
-    const float topGap = 6.0f;
-    exitCornerRect_ = {panelX + panelW - topBtnSz - 8.0f, panelY + 8.0f, topBtnSz, topBtnSz};
-    collapseBtnRect_ = {exitCornerRect_.x - topBtnSz - topGap, panelY + 8.0f, topBtnSz, topBtnSz};
+    const float topBtnSz = 36.0f * UI_SCALE_1_7X;
+    const float topGap = 8.0f * UI_SCALE_1_7X;
+    exitCornerRect_ = {fw - topBtnSz - 12.0f * UI_SCALE_1_7X, 12.0f * UI_SCALE_1_7X, topBtnSz, topBtnSz};
+    collapseBtnRect_ = {exitCornerRect_.x - topBtnSz - topGap, 12.0f * UI_SCALE_1_7X, topBtnSz, topBtnSz};
 
-    // أزرار التبويبات الأربعة (INFO, NEWS, HELP, MAPS) في الأعلى
-    const float tabGap = 6.0f;
-    const float tabsRowW = std::max(130.0f, collapseBtnRect_.x - innerX - 8.0f);
-    const float tabW = std::max(30.0f, (tabsRowW - tabGap * 3.0f) / 4.0f);
-    const float tabH = std::clamp(panelH * 0.11f, 34.0f, 42.0f);
-    const float tabY = panelY + 8.0f;
+    const float tabGap = 8.0f * UI_SCALE_1_7X;
+    const float tabsRowW = std::max(180.0f, collapseBtnRect_.x - innerX - 12.0f * UI_SCALE_1_7X);
+    const float tabW = std::max(44.0f, (tabsRowW - tabGap * 3.0f) / 4.0f);
+    const float tabH = 38.0f * UI_SCALE_1_7X;
+    const float tabY = 12.0f * UI_SCALE_1_7X;
 
     for (int i = 0; i < 4; ++i) {
         tabRects_[i] = {
@@ -566,42 +590,40 @@ void MainMenu::layout(int screenW, int screenH) {
         };
     }
 
-    // زر بدء اللعب الكبير في أسفل اللوحة
-    const float playH = std::clamp(panelH * 0.16f, 46.0f, 62.0f);
-    const float playY = panelY + panelH - playH - pad;
+    const float playH = 54.0f * UI_SCALE_1_7X;
+    const float playY = fh - playH - 14.0f * UI_SCALE_1_7X;
     startBtnRect_ = {innerX, playY, innerW, playH};
 
-    // صندوق محتوى التبويب الرئيسي
-    const float bodyTop = tabY + tabH + 10.0f;
-    const float bodyH = std::max(90.0f, playY - 10.0f - bodyTop);
+    const float bodyTop = tabY + tabH + 12.0f * UI_SCALE_1_7X;
+    const float bodyH = std::max(120.0f, playY - 12.0f * UI_SCALE_1_7X - bodyTop);
     contentBoxRect_ = {innerX, bodyTop, innerW, bodyH};
 
-    // عناصر تبويب العوالم داخل contentBoxRect_
-    const float inputH = 32.0f;
-    const float renameW = std::clamp(innerW * 0.24f, 64.0f, 96.0f);
-    nameInputRect_ = {innerX, bodyTop, std::max(70.0f, innerW - renameW - tabGap), inputH};
-    renameBtnRect_ = {nameInputRect_.x + nameInputRect_.w + tabGap, bodyTop, renameW, inputH};
+    const float inputH = 34.0f * UI_SCALE_1_7X;
+    const float renameW = std::clamp(innerW * 0.20f, 75.0f, 125.0f) * UI_SCALE_1_7X;
+    nameInputRect_ = {innerX + 10.0f, bodyTop + 10.0f, std::max(90.0f, innerW - renameW - tabGap - 20.0f), inputH};
+    renameBtnRect_ = {nameInputRect_.x + nameInputRect_.w + tabGap, bodyTop + 10.0f, renameW, inputH};
 
-    const float toolsY = bodyTop + inputH + 7.0f;
-    const float toolH = 30.0f;
-    const float actBtnW = std::clamp(innerW * 0.18f, 36.0f, 54.0f);
-    createWorldRect_ = {innerX, toolsY, actBtnW, toolH};
-    deleteWorldRect_ = {innerX + actBtnW + tabGap, toolsY, actBtnW, toolH};
+    const float toolsY = nameInputRect_.y + inputH + 8.0f * UI_SCALE_1_7X;
+    const float toolH = 32.0f * UI_SCALE_1_7X;
+    const float actBtnW = 48.0f * UI_SCALE_1_7X;
+    createWorldRect_ = {nameInputRect_.x, toolsY, actBtnW, toolH};
+    deleteWorldRect_ = {createWorldRect_.x + actBtnW + tabGap, toolsY, actBtnW, toolH};
 
-    const float navW = 34.0f;
-    scrollDownRect_ = {innerX + innerW - navW, toolsY, navW, toolH};
-    scrollUpRect_   = {innerX + innerW - navW * 2.0f - tabGap, toolsY, navW, toolH};
+    const float navW = 38.0f * UI_SCALE_1_7X;
+    scrollDownRect_ = {nameInputRect_.x + nameInputRect_.w + renameW + tabGap - navW, toolsY, navW, toolH};
+    scrollUpRect_   = {scrollDownRect_.x - navW - tabGap, toolsY, navW, toolH};
 
-    const float rowsTop = toolsY + toolH + 7.0f;
-    const float rowsAvailH = std::max(54.0f, (bodyTop + bodyH) - rowsTop);
-    const float rowGap = 5.0f;
-    const float rowH = std::max(16.0f, (rowsAvailH - rowGap * 2.0f) / 3.0f);
+    const float rowsTop = toolsY + toolH + 10.0f * UI_SCALE_1_7X;
+    const float rowsAvailH = std::max(72.0f, (bodyTop + bodyH - 10.0f) - rowsTop);
+    const float rowGap = 6.0f * UI_SCALE_1_7X;
+    const float rowH = std::max(24.0f, (rowsAvailH - rowGap * 2.0f) / 3.0f);
+    const float rowsW = std::max(160.0f, innerW - 20.0f);
 
     for (int r = 0; r < 3; ++r) {
         worldRowRects_[r] = {
-            innerX,
+            nameInputRect_.x,
             rowsTop + static_cast<float>(r) * (rowH + rowGap),
-            innerW,
+            rowsW,
             rowH
         };
     }
@@ -614,13 +636,27 @@ bool MainMenu::contains(const RectF& r, float px, float py) {
 MainMenu::Action MainMenu::evaluatePointClick(float px, float py, int screenW, int screenH) {
     layout(screenW, screenH);
 
-    // تجاهل النقرات أثناء تشغيل مشهد التوهج (0.9s)
     if (launchActive_) {
         return Action::None;
     }
 
-    // إيقاف التبديل العشوائي السريع داخل الميناء: يعتمد التبديل على أزرار التبويبات المباشرة فقط
+    if (socialPanel_.isOpen()) {
+        socialPanel_.handleClick(px, py, screenW, screenH, lang_);
+        return Action::None;
+    }
+
+    // زر تبديل اللغة EN / AR في أسفل اليمين (عندما لا تكون PANEL مفتوحة)
+    if (!panelExpanded_ && contains(langBtnRect_, px, py)) {
+        lang_ = (lang_ == UiLanguage::EN) ? UiLanguage::AR : UiLanguage::EN;
+        return Action::None;
+    }
+
     if (!panelExpanded_) {
+        if (contains(collapsedSocialBtnRect_, px, py)) {
+            stopTextEditing();
+            socialPanel_.toggleOpen();
+            return Action::None;
+        }
         if (contains(collapsedPanelBtnRect_, px, py)) {
             setPanelExpanded(true);
         }
@@ -763,7 +799,7 @@ void MainMenu::drawText5x7(
     if (text.empty()) return;
     float cell = std::max(2.0f, std::floor(pxSize / 7.0f));
     float adv = cell * 5.0f + std::max(2.0f, cell * 0.5f + letterSpacingPx);
-    const glm::vec4 shadowCol(0.03f, 0.04f, 0.09f, color.a * 0.85f);
+    const glm::vec4 shadowCol(0.03f, 0.04f, 0.09f, color.a * 0.75f);
 
     float cursorX = x;
     for (char c : text) {
@@ -1089,7 +1125,9 @@ void MainMenu::drawFrameBox(
     float borderPx
 ) const {
     if (r.w <= 2.0f || r.h <= 2.0f) return;
-    drawQuad(uiShader, screenW, screenH, r.x - 1.5f, r.y - 1.5f, r.w + 3.0f, r.h + 3.0f, outlineCol);
+    if (outlineCol.a > 0.005f) {
+        drawQuad(uiShader, screenW, screenH, r.x - 1.5f, r.y - 1.5f, r.w + 3.0f, r.h + 3.0f, outlineCol);
+    }
     drawQuad(uiShader, screenW, screenH, r.x, r.y, r.w, r.h, fillCol);
     drawQuad(uiShader, screenW, screenH, r.x, r.y, r.w, borderPx, borderCol);
     drawQuad(uiShader, screenW, screenH, r.x, r.y + r.h - borderPx, r.w, borderPx, borderCol);
@@ -1202,12 +1240,12 @@ void MainMenu::drawSeedBars(
     bool selected
 ) const {
     const int cols = 5;
-    const float padX = 6.0f;
-    const float padY = std::max(3.0f, card.h * 0.20f);
-    const float availW = std::max(15.0f, card.w * 0.14f);
-    const float availH = std::max(6.0f, card.h - padY * 2.0f);
+    const float padX = 8.0f;
+    const float padY = std::max(4.0f, card.h * 0.20f);
+    const float availW = std::max(24.0f, card.w * 0.14f * UI_SCALE_1_7X);
+    const float availH = std::max(8.0f, card.h - padY * 2.0f);
     const float stepW = availW / static_cast<float>(cols);
-    const float barW = std::max(2.5f, stepW * 0.62f);
+    const float barW = std::max(3.5f, stepW * 0.62f);
 
     const glm::vec4 c1 = selected ? glm::vec4(0.35f, 0.96f, 0.64f, 1.00f) : glm::vec4(0.84f, 0.64f, 1.00f, 0.95f);
     const glm::vec4 c2 = selected ? glm::vec4(1.00f, 0.86f, 0.36f, 1.00f) : glm::vec4(0.42f, 0.88f, 1.00f, 0.92f);
@@ -1215,7 +1253,7 @@ void MainMenu::drawSeedBars(
     for (int i = 0; i < cols; ++i) {
         unsigned int bits = (seed >> (i * 3)) & 0x7u;
         float ratio = 0.25f + (static_cast<float>(bits) / 7.0f) * 0.75f;
-        float bh = std::max(3.0f, availH * ratio);
+        float bh = std::max(4.0f, availH * ratio);
         float bx = card.x + padX + static_cast<float>(i) * stepW;
         float by = card.y + card.h - padY - bh;
         drawQuad(uiShader, screenW, screenH, bx, by, barW, bh, (i % 2 == 0) ? c1 : c2);
@@ -1232,12 +1270,21 @@ void MainMenu::drawTabSymbol(
 ) const {
     const glm::vec4 col = active
         ? glm::vec4(1.00f, 0.92f, 0.52f, 1.00f)
-        : glm::vec4(0.76f, 0.84f, 0.96f, 0.92f);
-    const char* label = "INFO";
-    if (tab == Tab::Updates) label = "NEWS";
-    else if (tab == Tab::Help) label = "HELP";
-    else if (tab == Tab::Worlds) label = "MAPS";
-    drawCenteredText5x7(uiShader, screenW, screenH, label, rect, 12.0f, col);
+        : glm::vec4(0.84f, 0.90f, 0.99f, 0.95f);
+
+    const bool isAr = (lang_ == UiLanguage::AR);
+    std::string label;
+    if (tab == Tab::Info) label = isAr ? "معلومات" : "INFO";
+    else if (tab == Tab::Updates) label = isAr ? "تحديثات" : "UPDATES";
+    else if (tab == Tab::Help) label = isAr ? "مساعدة" : "HELP";
+    else label = isAr ? "العوالم" : "WORLDS";
+
+    const float fontScale = 2.1f * UI_SCALE_1_7X * 0.65f;
+    const float tw = font_.measureTextWidth(label, fontScale);
+    const float th = font_.lineHeight(fontScale);
+    const float tx = rect.x + std::max(8.0f, (rect.w - tw) * 0.5f);
+    const float ty = rect.y + (rect.h - th) * 0.5f;
+    font_.drawText(uiShader, screenW, screenH, label, tx, ty, fontScale, col);
 }
 
 void MainMenu::drawPlayIcon(
@@ -1249,7 +1296,7 @@ void MainMenu::drawPlayIcon(
 ) const {
     const float h = btn.h * 0.44f;
     const float w = std::min(btn.w * 0.14f, h * 0.92f);
-    const float startX = btn.x + btn.w * 0.28f;
+    const float startX = btn.x + btn.w * 0.25f;
     const float cy = btn.y + btn.h * 0.5f;
 
     const int steps = 12;
@@ -1272,7 +1319,7 @@ void MainMenu::drawExitDoorIcon(
     const float sz = std::min(btn.w, btn.h) * 0.46f;
     const float cx = btn.x + btn.w * 0.5f;
     const float cy = btn.y + btn.h * 0.5f;
-    const float thick = std::max(2.2f, sz * 0.22f);
+    const float thick = std::max(3.2f, sz * 0.22f);
 
     drawQuad(uiShader, screenW, screenH, cx - sz * 0.55f, cy - sz * 0.55f, sz * 0.60f, thick, col);
     drawQuad(uiShader, screenW, screenH, cx - sz * 0.55f, cy + sz * 0.55f - thick, sz * 0.60f, thick, col);
@@ -1291,7 +1338,7 @@ void MainMenu::drawPlusIcon(
     const float sz = std::min(btn.w, btn.h) * 0.44f;
     const float cx = btn.x + btn.w * 0.5f;
     const float cy = btn.y + btn.h * 0.5f;
-    const float thick = std::max(2.5f, sz * 0.26f);
+    const float thick = std::max(3.5f, sz * 0.26f);
 
     drawQuad(uiShader, screenW, screenH, cx - sz * 0.5f, cy - thick * 0.5f, sz, thick, col);
     drawQuad(uiShader, screenW, screenH, cx - thick * 0.5f, cy - sz * 0.5f, thick, sz, col);
@@ -1307,7 +1354,7 @@ void MainMenu::drawTrashIcon(
     const float sz = std::min(btn.w, btn.h) * 0.44f;
     const float cx = btn.x + btn.w * 0.5f;
     const float cy = btn.y + btn.h * 0.5f;
-    const float thick = 2.2f;
+    const float thick = 3.2f;
 
     drawQuad(uiShader, screenW, screenH, cx - sz * 0.5f, cy - sz * 0.35f, sz, thick, col);
     drawQuad(uiShader, screenW, screenH, cx - sz * 0.35f, cy - sz * 0.35f, thick, sz * 0.85f, col);
@@ -1329,10 +1376,10 @@ void MainMenu::drawChevronIcon(
 
     for (int s = 0; s < 5; ++s) {
         float frac = static_cast<float>(s) / 4.0f;
-        float py = cy + dir * (frac - 0.5f) * 8.0f;
-        float span = (1.0f - frac) * 7.0f;
-        drawQuad(uiShader, screenW, screenH, cx - span - 1.5f, py - 1.5f, 3.0f, 3.0f, col);
-        drawQuad(uiShader, screenW, screenH, cx + span - 1.5f, py - 1.5f, 3.0f, 3.0f, col);
+        float py = cy + dir * (frac - 0.5f) * 13.0f;
+        float span = (1.0f - frac) * 11.0f;
+        drawQuad(uiShader, screenW, screenH, cx - span - 2.0f, py - 2.0f, 4.5f, 4.5f, col);
+        drawQuad(uiShader, screenW, screenH, cx + span - 2.0f, py - 2.0f, 4.5f, 4.5f, col);
     }
 }
 
@@ -1347,13 +1394,50 @@ void MainMenu::drawStarPortalBadge(
     const glm::vec4& ringCol
 ) const {
     const float r = size * 0.5f;
-    const float arm = std::max(3.0f, size * 0.16f);
-    const float core = std::max(4.0f, size * 0.34f);
+    const float arm = std::max(4.0f, size * 0.16f);
+    const float core = std::max(5.5f, size * 0.34f);
     drawQuad(uiShader, screenW, screenH, cx - r, cy - r, size, size, ringCol);
-    drawQuad(uiShader, screenW, screenH, cx - r + 2.5f, cy - r + 2.5f, size - 5.0f, size - 5.0f, glm::vec4(0.14f, 0.10f, 0.28f, 1.0f));
-    drawQuad(uiShader, screenW, screenH, cx - arm * 0.5f, cy - r + 3.0f, arm, size - 6.0f, starCol);
-    drawQuad(uiShader, screenW, screenH, cx - r + 3.0f, cy - arm * 0.5f, size - 6.0f, arm, starCol);
+    drawQuad(uiShader, screenW, screenH, cx - r + 3.0f, cy - r + 3.0f, size - 6.0f, size - 6.0f, glm::vec4(0.14f, 0.10f, 0.28f, 0.85f));
+    drawQuad(uiShader, screenW, screenH, cx - arm * 0.5f, cy - r + 4.0f, arm, size - 8.0f, starCol);
+    drawQuad(uiShader, screenW, screenH, cx - r + 4.0f, cy - arm * 0.5f, size - 8.0f, arm, starCol);
     drawQuad(uiShader, screenW, screenH, cx - core * 0.5f, cy - core * 0.5f, core, core, glm::vec4(1.00f, 0.96f, 0.72f, 1.00f));
+}
+
+void MainMenu::renderLanguageToggle(
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    float mx,
+    float my
+) const {
+    if (panelExpanded_) return;
+
+    const bool hov = contains(langBtnRect_, mx, my);
+    const float pulse = 0.5f + 0.5f * std::sin(elapsedSec_ * 3.2f);
+    drawFrameBox(
+        uiShader,
+        screenW,
+        screenH,
+        langBtnRect_,
+        hov ? glm::vec4(0.26f, 0.17f, 0.08f, 0.88f) : glm::vec4(0.13f, 0.10f, 0.22f, 0.82f),
+        glm::vec4(1.00f, 0.82f, 0.32f, 0.88f + 0.12f * pulse),
+        glm::vec4(0.0f, 0.0f, 0.0f, 0.0f),
+        3.0f
+    );
+    const std::string txt = (lang_ == UiLanguage::AR) ? "EN / AR" : "AR / EN";
+    const float sc = 2.2f * UI_SCALE_1_7X * 0.65f;
+    const float tw = font_.measureTextWidth(txt, sc);
+    const float th = font_.lineHeight(sc);
+    font_.drawText(
+        uiShader,
+        screenW,
+        screenH,
+        txt,
+        langBtnRect_.x + (langBtnRect_.w - tw) * 0.5f,
+        langBtnRect_.y + (langBtnRect_.h - th) * 0.5f,
+        sc,
+        glm::vec4(1.00f, 0.93f, 0.58f, 1.00f)
+    );
 }
 
 void MainMenu::renderCollapsedPanelButton(
@@ -1363,46 +1447,70 @@ void MainMenu::renderCollapsedPanelButton(
     float mx,
     float my
 ) const {
-    const bool hov = contains(collapsedPanelBtnRect_, mx, my);
+    const bool hovPanel = contains(collapsedPanelBtnRect_, mx, my);
+    const bool hovSocial = contains(collapsedSocialBtnRect_, mx, my);
     const float pulse = 0.5f + 0.5f * std::sin(elapsedSec_ * 4.0f);
+    const float sc = 2.4f * UI_SCALE_1_7X * 0.65f;
+    const float th = font_.lineHeight(sc);
 
     drawFrameBox(
         uiShader,
         screenW,
         screenH,
         collapsedPanelBtnRect_,
-        hov ? glm::vec4(0.22f, 0.15f, 0.44f, 0.98f) : glm::vec4(0.11f, 0.14f, 0.30f, 0.96f),
+        hovPanel ? glm::vec4(0.22f, 0.15f, 0.44f, 0.90f) : glm::vec4(0.11f, 0.14f, 0.30f, 0.85f),
         glm::vec4(1.00f, 0.84f, 0.38f, 0.85f + 0.15f * pulse),
-        glm::vec4(0.06f, 0.04f, 0.13f, 1.00f),
-        2.5f
+        glm::vec4(0.0f, 0.0f, 0.0f, 0.0f),
+        3.0f
     );
 
-    const float badgeSz = std::min(36.0f, collapsedPanelBtnRect_.h * 0.58f);
+    const float badgeSz = std::min(44.0f, collapsedPanelBtnRect_.h * 0.56f);
     drawStarPortalBadge(
         uiShader,
         screenW,
         screenH,
-        collapsedPanelBtnRect_.x + 12.0f + badgeSz * 0.5f,
+        collapsedPanelBtnRect_.x + 14.0f + badgeSz * 0.5f,
         collapsedPanelBtnRect_.y + collapsedPanelBtnRect_.h * 0.5f,
         badgeSz,
         glm::vec4(1.00f, 0.88f, 0.42f, 1.00f),
         glm::vec4(0.56f, 0.84f, 1.00f, 0.95f)
     );
 
-    RectF textBox{
-        collapsedPanelBtnRect_.x + 16.0f + badgeSz,
-        collapsedPanelBtnRect_.y,
-        std::max(40.0f, collapsedPanelBtnRect_.w - (24.0f + badgeSz)),
-        collapsedPanelBtnRect_.h
-    };
-    drawCenteredText5x7(
+    const std::string panelLabel = (lang_ == UiLanguage::AR) ? "لوحة" : "PANEL";
+    const float panelLabelX = collapsedPanelBtnRect_.x + 20.0f + badgeSz;
+    font_.drawText(
         uiShader,
         screenW,
         screenH,
-        "PANEL",
-        textBox,
-        16.0f,
+        panelLabel,
+        panelLabelX,
+        collapsedPanelBtnRect_.y + (collapsedPanelBtnRect_.h - th) * 0.5f,
+        sc,
         glm::vec4(1.00f, 0.96f, 0.78f, 1.00f)
+    );
+
+    drawFrameBox(
+        uiShader,
+        screenW,
+        screenH,
+        collapsedSocialBtnRect_,
+        hovSocial ? glm::vec4(0.28f, 0.16f, 0.50f, 0.90f) : glm::vec4(0.15f, 0.11f, 0.32f, 0.85f),
+        glm::vec4(0.88f, 0.62f, 1.00f, 0.85f + 0.15f * pulse),
+        glm::vec4(0.0f, 0.0f, 0.0f, 0.0f),
+        3.0f
+    );
+
+    const std::string socialLabel = (lang_ == UiLanguage::AR) ? "تواصل" : "SOCIAL";
+    const float socialW = font_.measureTextWidth(socialLabel, sc);
+    font_.drawText(
+        uiShader,
+        screenW,
+        screenH,
+        socialLabel,
+        collapsedSocialBtnRect_.x + (collapsedSocialBtnRect_.w - socialW) * 0.5f,
+        collapsedSocialBtnRect_.y + (collapsedSocialBtnRect_.h - th) * 0.5f,
+        sc,
+        glm::vec4(1.00f, 0.94f, 1.00f, 1.00f)
     );
 }
 
@@ -1427,11 +1535,12 @@ void MainMenu::renderExpandedPanel(
     const float curY = lerpF(startCy, targetCy, t) - curH * 0.5f;
 
     const RectF animRect{curX, curY, curW, curH};
-    const glm::vec4 silverBorder(0.76f, 0.84f, 0.96f, 0.95f * t);
-    const glm::vec4 panelFill(0.08f, 0.11f, 0.24f, 0.96f * t);
-    const glm::vec4 inkOutline(0.06f, 0.04f, 0.13f, t);
+    const glm::vec4 silverBorder(0.76f, 0.84f, 0.96f, 0.85f * t);
+    // خلفية شبه شفافة alpha = 0.52 بدون خلفية سوداء معتمة تحتها لتظهر الساعة والأهلة بوضوح
+    const glm::vec4 panelFill(0.08f, 0.14f, 0.24f, 0.52f * t);
+    const glm::vec4 noOutline(0.0f, 0.0f, 0.0f, 0.0f);
 
-    drawFrameBox(uiShader, screenW, screenH, animRect, panelFill, silverBorder, inkOutline, 2.5f);
+    drawFrameBox(uiShader, screenW, screenH, animRect, panelFill, silverBorder, noOutline, 2.5f);
 
     if (t < 0.72f) return;
 
@@ -1443,10 +1552,10 @@ void MainMenu::renderExpandedPanel(
             screenW,
             screenH,
             tabRects_[i],
-            isAct ? glm::vec4(0.24f, 0.16f, 0.46f, 0.98f) : (isHov ? glm::vec4(0.16f, 0.22f, 0.38f, 0.96f) : glm::vec4(0.10f, 0.14f, 0.28f, 0.95f)),
-            isAct ? glm::vec4(1.00f, 0.86f, 0.42f, 1.00f) : silverBorder,
-            inkOutline,
-            isAct ? 2.5f : 1.5f
+            isAct ? glm::vec4(0.24f, 0.16f, 0.46f, 0.72f) : (isHov ? glm::vec4(0.16f, 0.22f, 0.38f, 0.65f) : glm::vec4(0.10f, 0.14f, 0.28f, 0.58f)),
+            isAct ? glm::vec4(1.00f, 0.86f, 0.42f, 0.95f) : silverBorder,
+            noOutline,
+            isAct ? 3.0f : 2.0f
         );
         drawTabSymbol(uiShader, screenW, screenH, tabRects_[i], static_cast<Tab>(i), isAct);
     }
@@ -1457,12 +1566,12 @@ void MainMenu::renderExpandedPanel(
         screenW,
         screenH,
         collapseBtnRect_,
-        colHov ? glm::vec4(0.22f, 0.28f, 0.46f, 0.98f) : glm::vec4(0.10f, 0.14f, 0.28f, 0.95f),
-        glm::vec4(1.00f, 0.86f, 0.42f, 0.95f),
-        inkOutline,
-        2.0f
+        colHov ? glm::vec4(0.22f, 0.28f, 0.46f, 0.75f) : glm::vec4(0.10f, 0.14f, 0.28f, 0.62f),
+        glm::vec4(1.00f, 0.86f, 0.42f, 0.90f),
+        noOutline,
+        2.5f
     );
-    drawCenteredText5x7(uiShader, screenW, screenH, "-", collapseBtnRect_, 16.0f, glm::vec4(1.00f, 0.94f, 0.72f, 1.00f));
+    drawCenteredText5x7(uiShader, screenW, screenH, "-", collapseBtnRect_, 16.0f * UI_SCALE_1_7X, glm::vec4(1.00f, 0.94f, 0.72f, 1.00f));
 
     bool exitHov = contains(exitCornerRect_, mx, my);
     drawFrameBox(
@@ -1470,10 +1579,10 @@ void MainMenu::renderExpandedPanel(
         screenW,
         screenH,
         exitCornerRect_,
-        exitHov ? glm::vec4(0.72f, 0.18f, 0.26f, 0.98f) : glm::vec4(0.22f, 0.10f, 0.18f, 0.96f),
-        exitHov ? glm::vec4(1.00f, 0.62f, 0.66f, 1.00f) : glm::vec4(0.96f, 0.56f, 0.60f, 0.95f),
-        inkOutline,
-        2.0f
+        exitHov ? glm::vec4(0.72f, 0.18f, 0.26f, 0.78f) : glm::vec4(0.22f, 0.10f, 0.18f, 0.65f),
+        exitHov ? glm::vec4(1.00f, 0.62f, 0.66f, 0.95f) : glm::vec4(0.96f, 0.56f, 0.60f, 0.88f),
+        noOutline,
+        2.5f
     );
     drawExitDoorIcon(uiShader, screenW, screenH, exitCornerRect_, glm::vec4(1.00f, 0.96f, 0.96f, 1.00f));
 
@@ -1485,23 +1594,25 @@ void MainMenu::renderExpandedPanel(
         screenW,
         screenH,
         startBtnRect_,
-        startHov ? glm::vec4(0.22f, 0.68f, 0.42f, 1.00f) : glm::vec4(0.14f, 0.50f, 0.30f, 0.98f),
-        glm::vec4(0.66f, 1.00f, 0.78f, 1.00f),
-        inkOutline,
-        2.5f
+        startHov ? glm::vec4(0.22f, 0.68f, 0.42f, 0.78f) : glm::vec4(0.14f, 0.50f, 0.30f, 0.68f),
+        glm::vec4(0.66f, 1.00f, 0.78f, 0.95f),
+        noOutline,
+        3.0f
     );
     drawPlayIcon(uiShader, screenW, screenH, startBtnRect_, glm::vec4(1.00f, 1.00f, 0.96f, 1.00f));
-    drawText5x7(
+
+    const std::string playStr = (lang_ == UiLanguage::AR) ? "ابدا اللعب" : "PLAY";
+    const float playScale = 2.6f * UI_SCALE_1_7X * 0.65f;
+    const float playTh = font_.lineHeight(playScale);
+    font_.drawText(
         uiShader,
         screenW,
         screenH,
-        "PLAY",
-        startBtnRect_.x + startBtnRect_.w * 0.45f,
-        startBtnRect_.y + (startBtnRect_.h - 14.0f) * 0.5f,
-        18.0f,
-        glm::vec4(1.00f, 1.00f, 0.96f, 1.00f),
-        startBtnRect_.w * 0.48f,
-        2.0f
+        playStr,
+        startBtnRect_.x + startBtnRect_.w * 0.42f,
+        startBtnRect_.y + (startBtnRect_.h - playTh) * 0.5f,
+        playScale,
+        glm::vec4(1.00f, 1.00f, 0.96f, 1.00f)
     );
 }
 
@@ -1512,59 +1623,58 @@ void MainMenu::renderActiveTabContent(
     float mx,
     float my
 ) const {
-    const glm::vec4 cardFill(0.12f, 0.16f, 0.34f, 0.96f);
-    const glm::vec4 cardBorder(0.66f, 0.84f, 1.00f, 0.95f);
-    const glm::vec4 inkOutline(0.06f, 0.04f, 0.13f, 1.00f);
+    const glm::vec4 cardFill(0.08f, 0.14f, 0.24f, 0.52f);
+    const glm::vec4 cardBorder(0.66f, 0.84f, 1.00f, 0.85f);
+    const glm::vec4 noOutline(0.0f, 0.0f, 0.0f, 0.0f);
 
     const glm::vec4 titleGold(1.00f, 0.90f, 0.46f, 1.00f);
     const glm::vec4 brightText(1.00f, 1.00f, 1.00f, 1.00f);
-    const glm::vec4 mainText(0.86f, 0.93f, 1.00f, 0.98f);
+    const glm::vec4 mainText(0.90f, 0.95f, 1.00f, 0.98f);
     const glm::vec4 accentAqua(0.45f, 0.96f, 0.90f, 1.00f);
 
-    drawFrameBox(uiShader, screenW, screenH, contentBoxRect_, cardFill, cardBorder, inkOutline, 2.0f);
+    drawFrameBox(uiShader, screenW, screenH, contentBoxRect_, cardFill, cardBorder, noOutline, 2.5f);
 
-    const float bx = contentBoxRect_.x + 10.0f;
-    const float by = contentBoxRect_.y + 9.0f;
-    const float bw = std::max(80.0f, contentBoxRect_.w - 20.0f);
-
-    const float titleSz = 18.0f;
-    const float bodySz = 14.0f;
-    const float titleH = std::max(14.0f, std::floor(titleSz / 7.0f) * 7.0f);
-    const float bodyH = std::max(14.0f, std::floor(bodySz / 7.0f) * 7.0f);
+    const bool isAr = (lang_ == UiLanguage::AR);
+    const float bx = contentBoxRect_.x + 18.0f;
+    const float by = contentBoxRect_.y + 16.0f;
+    const float titleScale = 2.5f * UI_SCALE_1_7X * 0.65f;
+    const float bodyScale = 2.1f * UI_SCALE_1_7X * 0.65f;
+    const float titleStep = font_.lineHeight(titleScale) + 10.0f;
+    const float bodyStep = font_.lineHeight(bodyScale) + 8.0f;
 
     if (activeTab_ == Tab::Info) {
         float y = by;
-        drawText5x7(uiShader, screenW, screenH, "OCLOCK'S BLOCK", bx, y, titleSz, titleGold, bw, 1.5f);
-        y += titleH + 7.0f;
-        drawText5x7(uiShader, screenW, screenH, "VER: V0.1.1-ALPHA", bx, y, bodySz, brightText, bw, 1.5f);
-        y += bodyH + 5.0f;
-        drawText5x7(uiShader, screenW, screenH, "CPP17 / GLES 3.0", bx, y, bodySz, accentAqua, bw, 1.5f);
-        y += bodyH + 6.0f;
-        drawText5x7(uiShader, screenW, screenH, "PIXEL VOXEL WORLD", bx, y, bodySz, mainText, bw, 1.5f);
-        y += bodyH + 5.0f;
-        drawText5x7(uiShader, screenW, screenH, "SUN & SKY ENGINE", bx, y, bodySz, mainText, bw, 1.5f);
+        font_.drawText(uiShader, screenW, screenH, isAr ? "عالم اوكلوك المكعب" : "OCLOCK'S BLOCK", bx, y, titleScale, titleGold);
+        y += titleStep;
+        font_.drawText(uiShader, screenW, screenH, isAr ? "النسخة: V0.1.1-ALPHA" : "VER: V0.1.1-ALPHA", bx, y, bodyScale, brightText);
+        y += bodyStep;
+        font_.drawText(uiShader, screenW, screenH, "CPP17 / GLES 3.0", bx, y, bodyScale, accentAqua);
+        y += bodyStep;
+        font_.drawText(uiShader, screenW, screenH, isAr ? "محرك عوالم بكسلي" : "PIXEL VOXEL WORLD", bx, y, bodyScale, mainText);
+        y += bodyStep;
+        font_.drawText(uiShader, screenW, screenH, isAr ? "محرك الشمس والسماء" : "SUN & SKY ENGINE", bx, y, bodyScale, mainText);
     } else if (activeTab_ == Tab::Updates) {
         float y = by;
-        drawText5x7(uiShader, screenW, screenH, "V0.1.1-ALPHA NEW", bx, y, titleSz, titleGold, bw, 1.5f);
-        y += titleH + 6.0f;
-        drawText5x7(uiShader, screenW, screenH, "- PIXEL WATCH UI", bx, y, bodySz, brightText, bw, 1.5f);
-        y += bodyH + 5.0f;
-        drawText5x7(uiShader, screenW, screenH, "- CUSTOM SEEDS", bx, y, bodySz, accentAqua, bw, 1.5f);
-        y += bodyH + 7.0f;
-        drawText5x7(uiShader, screenW, screenH, "V0.1.0-ALPHA CORE", bx, y, titleSz, titleGold, bw, 1.5f);
-        y += titleH + 6.0f;
-        drawText5x7(uiShader, screenW, screenH, "- CULLING & BAG", bx, y, bodySz, mainText, bw, 1.5f);
+        font_.drawText(uiShader, screenW, screenH, isAr ? "جديد V0.1.1-ALPHA" : "V0.1.1-ALPHA NEW", bx, y, titleScale, titleGold);
+        y += titleStep;
+        font_.drawText(uiShader, screenW, screenH, isAr ? "- ساعة فلكية وخط عربي" : "- PIXEL WATCH & ARABIC FONT", bx, y, bodyScale, brightText);
+        y += bodyStep;
+        font_.drawText(uiShader, screenW, screenH, isAr ? "- عوالم متعددة وبذور" : "- CUSTOM SEEDS & SOCIAL", bx, y, bodyScale, accentAqua);
+        y += titleStep;
+        font_.drawText(uiShader, screenW, screenH, isAr ? "اساس V0.1.0-ALPHA" : "V0.1.0-ALPHA CORE", bx, y, titleScale, titleGold);
+        y += titleStep;
+        font_.drawText(uiShader, screenW, screenH, isAr ? "- تحسين الرؤية والحقيبة" : "- CULLING & BAG", bx, y, bodyScale, mainText);
     } else if (activeTab_ == Tab::Help) {
         float y = by;
-        drawText5x7(uiShader, screenW, screenH, "CONTROLS GUIDE", bx, y, titleSz, titleGold, bw, 1.5f);
-        y += titleH + 7.0f;
-        drawText5x7(uiShader, screenW, screenH, "WASD + SPACE: MOVE", bx, y, bodySz, brightText, bw, 1.5f);
-        y += bodyH + 5.0f;
-        drawText5x7(uiShader, screenW, screenH, "LMB / RMB: DIG/PUT", bx, y, bodySz, accentAqua, bw, 1.5f);
-        y += bodyH + 5.0f;
-        drawText5x7(uiShader, screenW, screenH, "1-9 E F1 ESC: KEYS", bx, y, bodySz, mainText, bw, 1.5f);
-        y += bodyH + 5.0f;
-        drawText5x7(uiShader, screenW, screenH, "TOUCH: DRAG & HUD", bx, y, bodySz, brightText, bw, 1.5f);
+        font_.drawText(uiShader, screenW, screenH, isAr ? "دليل التحكم" : "CONTROLS GUIDE", bx, y, titleScale, titleGold);
+        y += titleStep;
+        font_.drawText(uiShader, screenW, screenH, isAr ? "WASD + SPACE: حركة وقفز" : "WASD + SPACE: MOVE", bx, y, bodyScale, brightText);
+        y += bodyStep;
+        font_.drawText(uiShader, screenW, screenH, isAr ? "كسر وبناء باللمس او الفارة" : "LMB / RMB: DIG/PUT", bx, y, bodyScale, accentAqua);
+        y += bodyStep;
+        font_.drawText(uiShader, screenW, screenH, "1-9 E F1 ESC: KEYS", bx, y, bodyScale, mainText);
+        y += bodyStep;
+        font_.drawText(uiShader, screenW, screenH, isAr ? "اللمس: سحب وتحكم HUD" : "TOUCH: DRAG & HUD", bx, y, bodyScale, brightText);
     } else {
         bool inputHov = contains(nameInputRect_, mx, my);
         drawFrameBox(
@@ -1572,23 +1682,21 @@ void MainMenu::renderActiveTabContent(
             screenW,
             screenH,
             nameInputRect_,
-            editingName_ ? glm::vec4(0.18f, 0.26f, 0.46f, 1.00f) : (inputHov ? glm::vec4(0.15f, 0.21f, 0.38f, 0.98f) : glm::vec4(0.09f, 0.13f, 0.26f, 0.98f)),
+            editingName_ ? glm::vec4(0.18f, 0.26f, 0.46f, 0.72f) : (inputHov ? glm::vec4(0.15f, 0.21f, 0.38f, 0.65f) : glm::vec4(0.08f, 0.14f, 0.24f, 0.58f)),
             editingName_ ? titleGold : cardBorder,
-            inkOutline,
-            editingName_ ? 2.5f : 2.0f
+            noOutline,
+            editingName_ ? 3.0f : 2.0f
         );
         std::string shownInput = draftWorldName_ + (editingName_ ? "_" : "");
-        drawText5x7(
+        font_.drawText(
             uiShader,
             screenW,
             screenH,
             shownInput,
-            nameInputRect_.x + 8.0f,
-            nameInputRect_.y + (nameInputRect_.h - bodyH) * 0.5f,
-            bodySz,
-            editingName_ ? titleGold : brightText,
-            nameInputRect_.w - 14.0f,
-            1.5f
+            nameInputRect_.x + 12.0f,
+            nameInputRect_.y + (nameInputRect_.h - font_.lineHeight(bodyScale)) * 0.5f,
+            bodyScale,
+            editingName_ ? titleGold : brightText
         );
 
         bool renHov = contains(renameBtnRect_, mx, my);
@@ -1597,21 +1705,33 @@ void MainMenu::renderActiveTabContent(
             screenW,
             screenH,
             renameBtnRect_,
-            renHov ? glm::vec4(0.24f, 0.34f, 0.56f, 1.00f) : glm::vec4(0.14f, 0.20f, 0.38f, 0.98f),
+            renHov ? glm::vec4(0.24f, 0.34f, 0.56f, 0.75f) : glm::vec4(0.14f, 0.20f, 0.38f, 0.65f),
             accentAqua,
-            inkOutline,
+            noOutline,
             2.0f
         );
-        drawCenteredText5x7(uiShader, screenW, screenH, "RENAME", renameBtnRect_, 14.0f, brightText);
+        const std::string renStr = isAr ? "تسمية" : "RENAME";
+        const float renW = font_.measureTextWidth(renStr, bodyScale);
+        const float renTh = font_.lineHeight(bodyScale);
+        font_.drawText(
+            uiShader,
+            screenW,
+            screenH,
+            renStr,
+            renameBtnRect_.x + (renameBtnRect_.w - renW) * 0.5f,
+            renameBtnRect_.y + (renameBtnRect_.h - renTh) * 0.5f,
+            bodyScale,
+            brightText
+        );
 
         drawFrameBox(
             uiShader,
             screenW,
             screenH,
             createWorldRect_,
-            contains(createWorldRect_, mx, my) ? glm::vec4(0.18f, 0.52f, 0.36f, 1.00f) : glm::vec4(0.12f, 0.34f, 0.24f, 0.98f),
-            glm::vec4(0.58f, 1.00f, 0.74f, 1.00f),
-            inkOutline,
+            contains(createWorldRect_, mx, my) ? glm::vec4(0.18f, 0.52f, 0.36f, 0.75f) : glm::vec4(0.12f, 0.34f, 0.24f, 0.65f),
+            glm::vec4(0.58f, 1.00f, 0.74f, 0.95f),
+            noOutline,
             2.0f
         );
         drawPlusIcon(uiShader, screenW, screenH, createWorldRect_, brightText);
@@ -1621,9 +1741,9 @@ void MainMenu::renderActiveTabContent(
             screenW,
             screenH,
             deleteWorldRect_,
-            contains(deleteWorldRect_, mx, my) ? glm::vec4(0.68f, 0.18f, 0.26f, 1.00f) : glm::vec4(0.42f, 0.12f, 0.18f, 0.98f),
-            glm::vec4(1.00f, 0.58f, 0.62f, 1.00f),
-            inkOutline,
+            contains(deleteWorldRect_, mx, my) ? glm::vec4(0.68f, 0.18f, 0.26f, 0.75f) : glm::vec4(0.42f, 0.12f, 0.18f, 0.65f),
+            glm::vec4(1.00f, 0.58f, 0.62f, 0.95f),
+            noOutline,
             2.0f
         );
         drawTrashIcon(uiShader, screenW, screenH, deleteWorldRect_, brightText);
@@ -1633,9 +1753,9 @@ void MainMenu::renderActiveTabContent(
             screenW,
             screenH,
             scrollUpRect_,
-            contains(scrollUpRect_, mx, my) ? glm::vec4(0.20f, 0.26f, 0.44f, 1.00f) : glm::vec4(0.12f, 0.16f, 0.32f, 0.98f),
+            contains(scrollUpRect_, mx, my) ? glm::vec4(0.20f, 0.26f, 0.44f, 0.72f) : glm::vec4(0.12f, 0.16f, 0.32f, 0.62f),
             cardBorder,
-            inkOutline,
+            noOutline,
             2.0f
         );
         drawChevronIcon(uiShader, screenW, screenH, scrollUpRect_, true, brightText);
@@ -1645,9 +1765,9 @@ void MainMenu::renderActiveTabContent(
             screenW,
             screenH,
             scrollDownRect_,
-            contains(scrollDownRect_, mx, my) ? glm::vec4(0.20f, 0.26f, 0.44f, 1.00f) : glm::vec4(0.12f, 0.16f, 0.32f, 0.98f),
+            contains(scrollDownRect_, mx, my) ? glm::vec4(0.20f, 0.26f, 0.44f, 0.72f) : glm::vec4(0.12f, 0.16f, 0.32f, 0.62f),
             cardBorder,
-            inkOutline,
+            noOutline,
             2.0f
         );
         drawChevronIcon(uiShader, screenW, screenH, scrollDownRect_, false, brightText);
@@ -1664,28 +1784,26 @@ void MainMenu::renderActiveTabContent(
                     screenW,
                     screenH,
                     rect,
-                    isSel ? glm::vec4(0.14f, 0.38f, 0.30f, 1.00f) : (isHov ? glm::vec4(0.16f, 0.22f, 0.40f, 0.98f) : glm::vec4(0.09f, 0.13f, 0.27f, 0.96f)),
-                    isSel ? glm::vec4(0.54f, 1.00f, 0.72f, 1.00f) : cardBorder,
-                    inkOutline,
-                    isSel ? 2.5f : 2.0f
+                    isSel ? glm::vec4(0.14f, 0.38f, 0.30f, 0.72f) : (isHov ? glm::vec4(0.16f, 0.22f, 0.40f, 0.65f) : glm::vec4(0.08f, 0.14f, 0.24f, 0.52f)),
+                    isSel ? glm::vec4(0.54f, 1.00f, 0.72f, 0.95f) : cardBorder,
+                    noOutline,
+                    isSel ? 3.0f : 2.0f
                 );
                 drawSeedBars(uiShader, screenW, screenH, rect, worlds_[idx].seed, isSel);
 
-                float barAreaW = std::max(15.0f, rect.w * 0.14f) + 10.0f;
+                float barAreaW = std::max(24.0f, rect.w * 0.14f * UI_SCALE_1_7X) + 14.0f;
                 float tx = rect.x + barAreaW;
-                float ty = rect.y + (rect.h - bodyH) * 0.5f;
+                float ty = rect.y + (rect.h - font_.lineHeight(bodyScale)) * 0.5f;
                 std::string label = worlds_[idx].name + " #" + std::to_string(worlds_[idx].seed);
-                drawText5x7(
+                font_.drawText(
                     uiShader,
                     screenW,
                     screenH,
                     label,
                     tx,
                     ty,
-                    bodySz,
-                    isSel ? titleGold : brightText,
-                    std::max(30.0f, rect.x + rect.w - tx - 8.0f),
-                    1.5f
+                    bodyScale,
+                    isSel ? titleGold : brightText
                 );
             } else {
                 drawFrameBox(
@@ -1693,9 +1811,9 @@ void MainMenu::renderActiveTabContent(
                     screenW,
                     screenH,
                     rect,
-                    glm::vec4(0.07f, 0.10f, 0.20f, 0.65f),
-                    glm::vec4(0.45f, 0.56f, 0.74f, 0.55f),
-                    inkOutline,
+                    glm::vec4(0.08f, 0.14f, 0.24f, 0.40f),
+                    glm::vec4(0.45f, 0.56f, 0.74f, 0.45f),
+                    noOutline,
                     1.5f
                 );
             }
@@ -1712,7 +1830,6 @@ void MainMenu::render(
 ) const {
     if (screenW <= 0 || screenH <= 0 || quadVao_ == 0) return;
 
-    // ألوان التبويب مثبتة ولا تتغير إلا عند اختيار تبويب جديد
     if (texDirty_ || watchTex_ == 0 || subdialTex_ == 0 || cachedTexTab_ != activeTab_) {
         rebuildWatchTexture(activeTab_);
     }
@@ -1813,7 +1930,7 @@ void MainMenu::render(
     );
 
     float initHourRad = glm::radians(-115.0f) + elapsedSec_ * 0.08f;
-    float minuteRad = initHourRad + elapsedSec_ * 0.08f * 12.0f;
+    float minuteRad = initHourRad + elapsedSec_ * 0.08f * 11.0f;
     drawRotatedNeedle(uiShader, screenW, screenH, watchCx_, watchCy_, initHourRad, dialR_ * 0.68f, dialR_ * 0.14f, 2.4f, glm::vec4(1.0f, 0.95f, 0.64f, 1.0f));
     drawRotatedNeedle(uiShader, screenW, screenH, watchCx_, watchCy_, minuteRad, dialR_ * 0.88f, dialR_ * 0.12f, 1.6f, glm::vec4(1.0f, 0.98f, 0.82f, 1.0f));
     drawQuad(uiShader, screenW, screenH, watchCx_ - 4.5f, watchCy_ - 4.5f, 9.0f, 9.0f, glm::vec4(1.0f, 0.96f, 0.68f, 1.0f));
@@ -1823,6 +1940,8 @@ void MainMenu::render(
     } else {
         renderExpandedPanel(uiShader, screenW, screenH, mx, my);
     }
+
+    renderLanguageToggle(uiShader, screenW, screenH, mx, my);
 
     if (launchActive_ && glow > 0.0f) {
         drawQuad(
@@ -1835,6 +1954,11 @@ void MainMenu::render(
             fh,
             glm::vec4(1.00f, 0.94f, 0.72f, glow * 0.72f)
         );
+    }
+
+    socialPanel_.render(uiShader, font_, screenW, screenH, lang_);
+    if (!panelExpanded_ && !socialPanel_.isOpen()) {
+        socialPanel_.renderTopRightBadge(uiShader, font_, screenW, screenH);
     }
 
     if (!blendWasEnabled) glDisable(GL_BLEND);

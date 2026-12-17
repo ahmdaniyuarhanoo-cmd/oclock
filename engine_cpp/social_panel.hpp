@@ -156,6 +156,8 @@ private:
     bool membersModalOpen_ = false;
     int mediaSeq_ = 1;
 
+    bool mobileChatActive_ = false;
+    mutable RectF portraitBackRect_{};
     mutable RectF authTabLoginRect_{};
     mutable RectF authTabCreateRect_{};
     mutable RectF authUserRect_{};

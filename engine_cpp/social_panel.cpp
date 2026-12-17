@@ -45,6 +45,41 @@ bool matchText(const std::string& hay, const std::string& needle) {
     return upperAscii(hay).find(upperAscii(needle)) != std::string::npos;
 }
 
+inline void drawCenteredButtonLabel(
+    const PixelFont& font,
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    const std::string& label,
+    float btnX,
+    float btnY,
+    float btnW,
+    float btnH,
+    const glm::vec4& color,
+    float minScale = 1.0f,
+    float maxScaleCap = 4.0f
+) {
+    if (label.empty() || btnW <= 0.0f || btnH <= 0.0f) return;
+
+    const float lh1 = font.lineHeight(1.0f);
+    const float maxScaleByH = (lh1 > 0.0f) ? ((btnH * 0.60f) / lh1) : minScale;
+
+    const float w1 = font.measureTextWidth(label, 1.0f);
+    const float maxScaleByW = (w1 > 0.0f) ? ((btnW * 0.86f) / w1) : maxScaleByH;
+
+    float scale = std::min({maxScaleByH, maxScaleByW, maxScaleCap});
+    if (scale < minScale) {
+        scale = std::min(maxScaleByW, minScale);
+    }
+
+    const float textW = font.measureTextWidth(label, scale);
+    const float textH = font.lineHeight(scale);
+    const float tx = std::round(btnX + (btnW - textW) * 0.5f);
+    const float ty = std::round(btnY + (btnH - textH) * 0.5f);
+
+    font.drawText(uiShader, screenW, screenH, label, tx, ty, scale, color, false);
+}
+
 } // namespace
 
 SocialPanel::~SocialPanel() {
@@ -1131,18 +1166,20 @@ void SocialPanel::render(
                       authMode_ == AuthMode::Login ? glm::vec4(0.24f, 0.74f, 0.86f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
                       glm::vec4(0.58f, 0.98f, 0.94f, 1.0f), 2.0f);
         const std::string lTxt = isAr ? "تسجيل دخول" : "LOGIN";
-        font.drawText(uiShader, screenW, screenH, lTxt,
-                      authTabLoginRect_.x + (authTabLoginRect_.w - font.measureTextWidth(lTxt, 1.7f)) * 0.5f,
-                      authTabLoginRect_.y + 9.0f, 1.7f, glm::vec4(1.0f));
+        drawCenteredButtonLabel(font, uiShader, screenW, screenH, lTxt,
+                                authTabLoginRect_.x, authTabLoginRect_.y,
+                                authTabLoginRect_.w, authTabLoginRect_.h,
+                                glm::vec4(1.0f));
 
         drawDitherBox(uiShader, screenW, screenH, authTabCreateRect_,
                       authMode_ == AuthMode::CreateAccount ? glm::vec4(0.44f, 0.20f, 0.72f, 1.0f) : glm::vec4(0.08f, 0.16f, 0.34f, 1.0f),
                       authMode_ == AuthMode::CreateAccount ? glm::vec4(0.64f, 0.32f, 0.88f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
                       glm::vec4(0.88f, 0.68f, 1.0f, 1.0f), 2.0f);
         const std::string cTxt = isAr ? "انشاء حساب" : "CREATE ACCOUNT";
-        drawTextClipped(uiShader, font, screenW, screenH, cTxt,
-                        authTabCreateRect_.x + 8.0f, authTabCreateRect_.y + 9.0f, 1.6f,
-                        glm::vec4(1.0f), authTabCreateRect_.w - 16.0f);
+        drawCenteredButtonLabel(font, uiShader, screenW, screenH, cTxt,
+                                authTabCreateRect_.x, authTabCreateRect_.y,
+                                authTabCreateRect_.w, authTabCreateRect_.h,
+                                glm::vec4(1.0f));
 
         authUserRect_ = {bx, fh * 0.34f, boxW, 42.0f};
         authPassRect_ = {bx, fh * 0.45f, boxW, 42.0f};
@@ -1182,9 +1219,10 @@ void SocialPanel::render(
         const std::string subTxt = (authMode_ == AuthMode::CreateAccount)
             ? (isAr ? "انشاء ودخول" : "CREATE & ENTER")
             : (isAr ? "دخول" : "ENTER");
-        font.drawText(uiShader, screenW, screenH, subTxt,
-                      authSubmitRect_.x + (authSubmitRect_.w - font.measureTextWidth(subTxt, 1.9f)) * 0.5f,
-                      authSubmitRect_.y + 12.0f, 1.9f, glm::vec4(1.0f));
+        drawCenteredButtonLabel(font, uiShader, screenW, screenH, subTxt,
+                                authSubmitRect_.x, authSubmitRect_.y,
+                                authSubmitRect_.w, authSubmitRect_.h,
+                                glm::vec4(1.0f));
         return;
     }
 
@@ -1217,16 +1255,20 @@ void SocialPanel::render(
                   topTab_ == TopTab::Friends ? glm::vec4(0.24f, 0.74f, 0.86f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
                   topTab_ == TopTab::Friends ? glm::vec4(0.58f, 0.98f, 0.94f, 1.0f) : glm::vec4(0.46f, 0.58f, 0.86f, 1.0f), 2.0f);
     const std::string fTxt = isAr ? "الاصدقاء" : "FRIENDS";
-    drawTextClipped(uiShader, font, screenW, screenH, fTxt,
-                    tabFriendsRect_.x + 8.0f, tabFriendsRect_.y + 10.0f, 1.7f, glm::vec4(1.0f), tabFriendsRect_.w - 16.0f);
+    drawCenteredButtonLabel(font, uiShader, screenW, screenH, fTxt,
+                            tabFriendsRect_.x, tabFriendsRect_.y,
+                            tabFriendsRect_.w, tabFriendsRect_.h,
+                            glm::vec4(1.0f));
 
     drawDitherBox(uiShader, screenW, screenH, tabGroupsRect_,
                   topTab_ == TopTab::Groups ? glm::vec4(0.44f, 0.20f, 0.72f, 1.0f) : glm::vec4(0.08f, 0.16f, 0.34f, 1.0f),
                   topTab_ == TopTab::Groups ? glm::vec4(0.64f, 0.32f, 0.88f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
                   topTab_ == TopTab::Groups ? glm::vec4(0.88f, 0.68f, 1.0f, 1.0f) : glm::vec4(0.46f, 0.58f, 0.86f, 1.0f), 2.0f);
     const std::string gTxt = isAr ? "المجموعات" : "GROUPS";
-    drawTextClipped(uiShader, font, screenW, screenH, gTxt,
-                    tabGroupsRect_.x + 8.0f, tabGroupsRect_.y + 10.0f, 1.7f, glm::vec4(1.0f), tabGroupsRect_.w - 16.0f);
+    drawCenteredButtonLabel(font, uiShader, screenW, screenH, gTxt,
+                            tabGroupsRect_.x, tabGroupsRect_.y,
+                            tabGroupsRect_.w, tabGroupsRect_.h,
+                            glm::vec4(1.0f));
 
     const bool flashing = (searchFlashTimer_ > 0.0f);
     drawDitherBox(uiShader, screenW, screenH, searchIconRect_,
@@ -1255,17 +1297,19 @@ void SocialPanel::render(
                   glm::vec4(0.12f, 0.26f, 0.52f, 1.0f),
                   glm::vec4(0.22f, 0.44f, 0.74f, 1.0f),
                   glm::vec4(0.48f, 0.92f, 0.96f, 1.0f), 2.0f);
-    drawTextClipped(uiShader, font, screenW, screenH, acctLabel,
-                    accountBadgeRect_.x + 10.0f, accountBadgeRect_.y + 10.0f, 1.7f,
-                    glm::vec4(0.92f, 0.99f, 1.0f, 1.0f), accountBadgeRect_.w - 20.0f);
+    drawCenteredButtonLabel(font, uiShader, screenW, screenH, acctLabel,
+                            accountBadgeRect_.x, accountBadgeRect_.y,
+                            accountBadgeRect_.w, accountBadgeRect_.h,
+                            glm::vec4(0.92f, 0.99f, 1.0f, 1.0f));
 
     drawDitherBox(uiShader, screenW, screenH, logoutBtnRect_,
                   glm::vec4(0.36f, 0.14f, 0.46f, 1.0f),
                   glm::vec4(0.54f, 0.18f, 0.52f, 1.0f),
                   glm::vec4(0.95f, 0.64f, 0.88f, 1.0f), 2.0f);
-    drawTextClipped(uiShader, font, screenW, screenH, logoutLabel,
-                    logoutBtnRect_.x + 8.0f, logoutBtnRect_.y + 11.0f, 1.5f,
-                    glm::vec4(1.0f, 0.92f, 0.96f, 1.0f), logoutBtnRect_.w - 16.0f);
+    drawCenteredButtonLabel(font, uiShader, screenW, screenH, logoutLabel,
+                            logoutBtnRect_.x, logoutBtnRect_.y,
+                            logoutBtnRect_.w, logoutBtnRect_.h,
+                            glm::vec4(1.0f, 0.92f, 0.96f, 1.0f));
 
     const float bodyTop = topY + topH + 12.0f;
     const float bodyH = std::max(120.0f, fh - bodyTop - 16.0f);
@@ -1564,8 +1608,10 @@ void SocialPanel::render(
         drawDitherBox(uiShader, screenW, screenH, pollSubmitRect_,
                       glm::vec4(0.12f, 0.58f, 0.64f, 1.0f), glm::vec4(0.22f, 0.76f, 0.76f, 1.0f),
                       glm::vec4(0.68f, 1.00f, 0.94f, 1.0f), 2.0f);
-        font.drawText(uiShader, screenW, screenH, "POLL",
-                      pollSubmitRect_.x + 14.0f, pollSubmitRect_.y + 9.0f, 1.6f, glm::vec4(1.0f));
+        drawCenteredButtonLabel(font, uiShader, screenW, screenH, "POLL",
+                                pollSubmitRect_.x, pollSubmitRect_.y,
+                                pollSubmitRect_.w, pollSubmitRect_.h,
+                                glm::vec4(1.0f));
     }
 
     if (plusMenuOpen_) {
@@ -1608,7 +1654,8 @@ void SocialPanel::render(
                   glm::vec4(0.10f, 0.56f, 0.64f, 1.0f), glm::vec4(0.20f, 0.76f, 0.76f, 1.0f),
                   glm::vec4(0.68f, 1.00f, 0.94f, 1.0f), 2.0f);
     const std::string snd = isAr ? "ارسل" : "SEND";
-    font.drawText(uiShader, screenW, screenH, snd,
-                  chatSendRect_.x + (chatSendRect_.w - font.measureTextWidth(snd, 1.7f)) * 0.5f,
-                  chatSendRect_.y + 10.0f, 1.7f, glm::vec4(1.0f));
+    drawCenteredButtonLabel(font, uiShader, screenW, screenH, snd,
+                            chatSendRect_.x, chatSendRect_.y,
+                            chatSendRect_.w, chatSendRect_.h,
+                            glm::vec4(1.0f));
 }

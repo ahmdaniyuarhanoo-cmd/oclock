@@ -191,6 +191,41 @@ bool pointInOctagram(float px, float py, float sx, float sy, float outerR, float
     return inside;
 }
 
+inline void drawCenteredButtonLabel(
+    const PixelFont& font,
+    ShaderProgram& uiShader,
+    int screenW,
+    int screenH,
+    const std::string& label,
+    float btnX,
+    float btnY,
+    float btnW,
+    float btnH,
+    const glm::vec4& color,
+    float minScale = 1.0f,
+    float maxScaleCap = 4.0f
+) {
+    if (label.empty() || btnW <= 0.0f || btnH <= 0.0f) return;
+
+    const float lh1 = font.lineHeight(1.0f);
+    const float maxScaleByH = (lh1 > 0.0f) ? ((btnH * 0.60f) / lh1) : minScale;
+
+    const float w1 = font.measureTextWidth(label, 1.0f);
+    const float maxScaleByW = (w1 > 0.0f) ? ((btnW * 0.86f) / w1) : maxScaleByH;
+
+    float scale = std::min({maxScaleByH, maxScaleByW, maxScaleCap});
+    if (scale < minScale) {
+        scale = std::min(maxScaleByW, minScale);
+    }
+
+    const float textW = font.measureTextWidth(label, scale);
+    const float textH = font.lineHeight(scale);
+    const float tx = std::round(btnX + (btnW - textW) * 0.5f);
+    const float ty = std::round(btnY + (btnH - textH) * 0.5f);
+
+    font.drawText(uiShader, screenW, screenH, label, tx, ty, scale, color, false);
+}
+
 } // namespace
 
 MainMenu::~MainMenu() {
@@ -1279,12 +1314,8 @@ void MainMenu::drawTabSymbol(
     else if (tab == Tab::Help) label = isAr ? "مساعدة" : "HELP";
     else label = isAr ? "العوالم" : "WORLDS";
 
-    const float fontScale = 2.1f * UI_SCALE_1_7X * 0.65f;
-    const float tw = font_.measureTextWidth(label, fontScale);
-    const float th = font_.lineHeight(fontScale);
-    const float tx = rect.x + std::max(8.0f, (rect.w - tw) * 0.5f);
-    const float ty = rect.y + (rect.h - th) * 0.5f;
-    font_.drawText(uiShader, screenW, screenH, label, tx, ty, fontScale, col);
+    drawCenteredButtonLabel(font_, uiShader, screenW, screenH, label,
+                            rect.x, rect.y, rect.w, rect.h, col);
 }
 
 void MainMenu::drawPlayIcon(
@@ -1425,19 +1456,9 @@ void MainMenu::renderLanguageToggle(
         3.0f
     );
     const std::string txt = (lang_ == UiLanguage::AR) ? "EN / AR" : "AR / EN";
-    const float sc = 2.2f * UI_SCALE_1_7X * 0.65f;
-    const float tw = font_.measureTextWidth(txt, sc);
-    const float th = font_.lineHeight(sc);
-    font_.drawText(
-        uiShader,
-        screenW,
-        screenH,
-        txt,
-        langBtnRect_.x + (langBtnRect_.w - tw) * 0.5f,
-        langBtnRect_.y + (langBtnRect_.h - th) * 0.5f,
-        sc,
-        glm::vec4(1.00f, 0.93f, 0.58f, 1.00f)
-    );
+    drawCenteredButtonLabel(font_, uiShader, screenW, screenH, txt,
+                            langBtnRect_.x, langBtnRect_.y, langBtnRect_.w, langBtnRect_.h,
+                            glm::vec4(1.00f, 0.93f, 0.58f, 1.00f));
 }
 
 void MainMenu::renderCollapsedPanelButton(
@@ -1450,8 +1471,6 @@ void MainMenu::renderCollapsedPanelButton(
     const bool hovPanel = contains(collapsedPanelBtnRect_, mx, my);
     const bool hovSocial = contains(collapsedSocialBtnRect_, mx, my);
     const float pulse = 0.5f + 0.5f * std::sin(elapsedSec_ * 4.0f);
-    const float sc = 2.4f * UI_SCALE_1_7X * 0.65f;
-    const float th = font_.lineHeight(sc);
 
     drawFrameBox(
         uiShader,
@@ -1477,17 +1496,11 @@ void MainMenu::renderCollapsedPanelButton(
     );
 
     const std::string panelLabel = (lang_ == UiLanguage::AR) ? "لوحة" : "PANEL";
-    const float panelLabelX = collapsedPanelBtnRect_.x + 20.0f + badgeSz;
-    font_.drawText(
-        uiShader,
-        screenW,
-        screenH,
-        panelLabel,
-        panelLabelX,
-        collapsedPanelBtnRect_.y + (collapsedPanelBtnRect_.h - th) * 0.5f,
-        sc,
-        glm::vec4(1.00f, 0.96f, 0.78f, 1.00f)
-    );
+    const float panelTextX = collapsedPanelBtnRect_.x + 20.0f + badgeSz;
+    const float panelTextW = std::max(10.0f, collapsedPanelBtnRect_.w - (26.0f + badgeSz));
+    drawCenteredButtonLabel(font_, uiShader, screenW, screenH, panelLabel,
+                            panelTextX, collapsedPanelBtnRect_.y, panelTextW, collapsedPanelBtnRect_.h,
+                            glm::vec4(1.00f, 0.96f, 0.78f, 1.00f));
 
     drawFrameBox(
         uiShader,
@@ -1501,17 +1514,10 @@ void MainMenu::renderCollapsedPanelButton(
     );
 
     const std::string socialLabel = (lang_ == UiLanguage::AR) ? "تواصل" : "SOCIAL";
-    const float socialW = font_.measureTextWidth(socialLabel, sc);
-    font_.drawText(
-        uiShader,
-        screenW,
-        screenH,
-        socialLabel,
-        collapsedSocialBtnRect_.x + (collapsedSocialBtnRect_.w - socialW) * 0.5f,
-        collapsedSocialBtnRect_.y + (collapsedSocialBtnRect_.h - th) * 0.5f,
-        sc,
-        glm::vec4(1.00f, 0.94f, 1.00f, 1.00f)
-    );
+    drawCenteredButtonLabel(font_, uiShader, screenW, screenH, socialLabel,
+                            collapsedSocialBtnRect_.x, collapsedSocialBtnRect_.y,
+                            collapsedSocialBtnRect_.w, collapsedSocialBtnRect_.h,
+                            glm::vec4(1.00f, 0.94f, 1.00f, 1.00f));
 }
 
 void MainMenu::renderExpandedPanel(
@@ -1602,18 +1608,9 @@ void MainMenu::renderExpandedPanel(
     drawPlayIcon(uiShader, screenW, screenH, startBtnRect_, glm::vec4(1.00f, 1.00f, 0.96f, 1.00f));
 
     const std::string playStr = (lang_ == UiLanguage::AR) ? "ابدا اللعب" : "PLAY";
-    const float playScale = 2.6f * UI_SCALE_1_7X * 0.65f;
-    const float playTh = font_.lineHeight(playScale);
-    font_.drawText(
-        uiShader,
-        screenW,
-        screenH,
-        playStr,
-        startBtnRect_.x + startBtnRect_.w * 0.42f,
-        startBtnRect_.y + (startBtnRect_.h - playTh) * 0.5f,
-        playScale,
-        glm::vec4(1.00f, 1.00f, 0.96f, 1.00f)
-    );
+    drawCenteredButtonLabel(font_, uiShader, screenW, screenH, playStr,
+                            startBtnRect_.x, startBtnRect_.y, startBtnRect_.w, startBtnRect_.h,
+                            glm::vec4(1.00f, 1.00f, 0.96f, 1.00f));
 }
 
 void MainMenu::renderActiveTabContent(
@@ -1711,18 +1708,9 @@ void MainMenu::renderActiveTabContent(
             2.0f
         );
         const std::string renStr = isAr ? "تسمية" : "RENAME";
-        const float renW = font_.measureTextWidth(renStr, bodyScale);
-        const float renTh = font_.lineHeight(bodyScale);
-        font_.drawText(
-            uiShader,
-            screenW,
-            screenH,
-            renStr,
-            renameBtnRect_.x + (renameBtnRect_.w - renW) * 0.5f,
-            renameBtnRect_.y + (renameBtnRect_.h - renTh) * 0.5f,
-            bodyScale,
-            brightText
-        );
+        drawCenteredButtonLabel(font_, uiShader, screenW, screenH, renStr,
+                                renameBtnRect_.x, renameBtnRect_.y, renameBtnRect_.w, renameBtnRect_.h,
+                                brightText);
 
         drawFrameBox(
             uiShader,

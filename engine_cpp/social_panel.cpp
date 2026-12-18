@@ -3,6 +3,7 @@
 #include <SDL.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -16,8 +17,6 @@
 namespace {
 
 #if defined(__ANDROID__)
-// SCREEN_ORIENTATION_PORTRAIT = 1
-// SCREEN_ORIENTATION_SENSOR_LANDSCAPE = 6
 constexpr int ANDROID_SCREEN_ORIENTATION_PORTRAIT = 1;
 constexpr int ANDROID_SCREEN_ORIENTATION_SENSOR_LANDSCAPE = 6;
 
@@ -88,6 +87,11 @@ std::string upperAscii(const std::string& s) {
 bool matchText(const std::string& hay, const std::string& needle) {
     if (needle.empty()) return true;
     return upperAscii(hay).find(upperAscii(needle)) != std::string::npos;
+}
+
+int64_t nowMillis() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
 inline void drawCenteredButtonLabel(
@@ -172,6 +176,7 @@ void SocialPanel::loadAccountState() {
     authUserInput_.clear();
     authPassInput_.clear();
     loggedIn_ = false;
+    logoutConfirmOpen_ = false;
 
     const std::string path = resolveSavePath();
     std::ifstream in(path, std::ios::in);
@@ -207,6 +212,7 @@ void SocialPanel::loadAccountState() {
 
 void SocialPanel::logoutAccount() {
     loggedIn_ = false;
+    logoutConfirmOpen_ = false;
     accountName_.clear();
     authUserInput_.clear();
     authPassInput_.clear();
@@ -221,6 +227,8 @@ void SocialPanel::logoutAccount() {
     remoteGroupHits_.clear();
     wizardStep_ = WizardStep::None;
     mobileChatActive_ = false;
+    activeCloudThreadId_.clear();
+    cloudPollAccumSec_ = 0.0f;
     saveAccountState();
     beginInput(InputField::AuthUsername);
 }
@@ -266,12 +274,13 @@ bool SocialPanel::init() {
 }
 
 bool SocialPanel::contains(const RectF& r, float px, float py) {
-    return (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h);
+    return (r.w > 0.0f && r.h > 0.0f && px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h);
 }
 
 void SocialPanel::setOpen(bool o) {
     open_ = o;
     mobileChatActive_ = false;
+    logoutConfirmOpen_ = false;
 
     if (!open_) {
         endInput();
@@ -282,6 +291,8 @@ void SocialPanel::setOpen(bool o) {
         searchFlashTimer_ = 0.0f;
         wizardStep_ = WizardStep::None;
         authStatusMsg_.clear();
+        activeCloudThreadId_.clear();
+        cloudPollAccumSec_ = 0.0f;
     } else {
         topTab_ = TopTab::Friends;
         plusMenuOpen_ = false;
@@ -290,6 +301,8 @@ void SocialPanel::setOpen(bool o) {
         searchFlashTimer_ = 0.0f;
         if (!loggedIn_) {
             beginInput(InputField::AuthUsername);
+        } else {
+            syncActiveCloudThread(0.0f, true);
         }
     }
 
@@ -387,6 +400,52 @@ void SocialPanel::handleBackspace() {
     popInput();
 }
 
+std::string SocialPanel::makeThreadId(const std::string& selfUser, const DirectThread& th, bool isGroup) {
+    auto sanitize = [](std::string s) {
+        std::string out;
+        out.reserve(s.size());
+        for (unsigned char c : s) {
+            if (std::isalnum(c) || c == '_' || c == '-') {
+                out.push_back(static_cast<char>(std::toupper(c)));
+            } else if (c == ' ') {
+                out.push_back('_');
+            }
+        }
+        return out.empty() ? "ROOM" : out;
+    };
+
+    if (isGroup) {
+        return "grp_" + sanitize(th.peerName);
+    }
+
+    std::string a = sanitize(selfUser.empty() ? "ME" : selfUser);
+    std::string b = sanitize(th.peerName);
+    if (a > b) std::swap(a, b);
+    return "dm_" + a + "__" + b;
+}
+
+void SocialPanel::syncActiveCloudThread(float dt, bool forcePoll) {
+    const DirectThread* th = currentThread();
+    if (!open_ || !loggedIn_ || th == nullptr) {
+        activeCloudThreadId_.clear();
+        cloudPollAccumSec_ = 0.0f;
+        return;
+    }
+
+    const std::string threadId = makeThreadId(accountName_, *th, topTab_ == TopTab::Groups);
+    if (threadId != activeCloudThreadId_) {
+        activeCloudThreadId_ = threadId;
+        cloudPollAccumSec_ = 1.5f;
+    } else {
+        cloudPollAccumSec_ += dt;
+    }
+
+    if (forcePoll || cloudPollAccumSec_ >= 1.5f) {
+        cloudPollAccumSec_ = 0.0f;
+        netManager_.fetchCloudMessagesAsync(activeCloudThreadId_);
+    }
+}
+
 void SocialPanel::update(float dt) {
     dt = std::clamp(dt, 0.0f, 0.1f);
 
@@ -425,6 +484,50 @@ void SocialPanel::update(float dt) {
                             std::find(publicDirectoryGroups_.begin(), publicDirectoryGroups_.end(), gName) == publicDirectoryGroups_.end()) {
                             publicDirectoryGroups_.push_back(gName);
                         }
+                    }
+                }
+                break;
+            }
+
+            case engine::net::SocialEventType::CloudMessagesResult: {
+                if (!ev.success || ev.cloudThreadId.empty()) break;
+
+                DirectThread* target = nullptr;
+                for (auto& f : friendsList_) {
+                    if (makeThreadId(accountName_, f, false) == ev.cloudThreadId) {
+                        target = &f;
+                        break;
+                    }
+                }
+                if (target == nullptr) {
+                    for (auto& g : groupsList_) {
+                        if (makeThreadId(accountName_, g, true) == ev.cloudThreadId) {
+                            target = &g;
+                            break;
+                        }
+                    }
+                }
+                if (target == nullptr) break;
+
+                auto& seen = seenCloudMessageIds_[ev.cloudThreadId];
+                for (const auto& cm : ev.cloudMessages) {
+                    if (!cm.id.empty() && std::find(seen.begin(), seen.end(), cm.id) != seen.end()) {
+                        continue;
+                    }
+                    if (!cm.id.empty()) {
+                        seen.push_back(cm.id);
+                    }
+                    const std::string senderUp = upperAscii(trimSpaces(cm.sender));
+                    const bool fromSelf = (!accountName_.empty() && senderUp == accountName_);
+                    bool dupLocal = false;
+                    if (fromSelf && !target->messages.empty()) {
+                        const auto& last = target->messages.back();
+                        if (last.fromSelf && last.text == cm.text && last.tag == cm.tag) {
+                            dupLocal = true;
+                        }
+                    }
+                    if (!dupLocal) {
+                        target->messages.push_back({fromSelf, senderUp, cm.text, cm.tag, false, "", 0, 0});
                     }
                 }
                 break;
@@ -483,6 +586,10 @@ void SocialPanel::update(float dt) {
             finishWizardGroup();
         }
     }
+
+    if (loggedIn_) {
+        syncActiveCloudThread(dt, false);
+    }
 }
 
 void SocialPanel::submitAuth(UiLanguage lang) {
@@ -539,6 +646,7 @@ void SocialPanel::submitAuth(UiLanguage lang) {
             netManager_.registerUserAsync(user, rawPass, myEp);
         }
     }
+    syncActiveCloudThread(0.0f, true);
 }
 
 DirectThread* SocialPanel::currentThread() {
@@ -693,6 +801,7 @@ void SocialPanel::finishWizardGroup() {
     pollModalOpen_ = false;
     membersModalOpen_ = false;
     endInput();
+    syncActiveCloudThread(0.0f, true);
 }
 
 void SocialPanel::addMemberToActiveGroup() {
@@ -719,6 +828,11 @@ void SocialPanel::sendTextMessage() {
 
     th->messages.push_back({true, accountName_, msg, "", false, "", 0, 0});
     draftMessage_.clear();
+
+    const std::string threadId = makeThreadId(accountName_, *th, topTab_ == TopTab::Groups);
+    const int64_t ts = nowMillis();
+    netManager_.sendCloudMessageAsync(threadId, accountName_, msg, "", ts);
+    syncActiveCloudThread(0.0f, true);
 
     if (topTab_ == TopTab::Friends) {
         engine::net::PeerEndpoint ep = th->peerEndpoint;
@@ -775,11 +889,25 @@ void SocialPanel::handleClick(float px, float py, int screenW, int screenH, UiLa
         return;
     }
 
+    if (logoutConfirmOpen_) {
+        if (contains(logoutYesRect_, px, py)) {
+            logoutConfirmOpen_ = false;
+            logoutAccount();
+            return;
+        }
+        if (contains(logoutNoRect_, px, py) || !contains(logoutConfirmBoxRect_, px, py)) {
+            logoutConfirmOpen_ = false;
+            return;
+        }
+        return;
+    }
+
     if (portraitLayout && mobileChatActive_ && contains(portraitBackRect_, px, py)) {
         mobileChatActive_ = false;
         plusMenuOpen_ = false;
         pollModalOpen_ = false;
         membersModalOpen_ = false;
+        syncActiveCloudThread(0.0f, false);
         return;
     }
 
@@ -815,7 +943,8 @@ void SocialPanel::handleClick(float px, float py, int screenW, int screenH, UiLa
     }
 
     if (contains(logoutBtnRect_, px, py)) {
-        logoutAccount();
+        logoutConfirmOpen_ = true;
+        endInput();
         return;
     }
 
@@ -882,6 +1011,7 @@ void SocialPanel::handleClick(float px, float py, int screenW, int screenH, UiLa
         plusMenuOpen_ = false;
         pollModalOpen_ = false;
         membersModalOpen_ = false;
+        syncActiveCloudThread(0.0f, true);
         return;
     }
     if (contains(tabGroupsRect_, px, py)) {
@@ -890,6 +1020,7 @@ void SocialPanel::handleClick(float px, float py, int screenW, int screenH, UiLa
         plusMenuOpen_ = false;
         pollModalOpen_ = false;
         membersModalOpen_ = false;
+        syncActiveCloudThread(0.0f, true);
         return;
     }
     if (contains(searchIconRect_, px, py)) {
@@ -920,6 +1051,7 @@ void SocialPanel::handleClick(float px, float py, int screenW, int screenH, UiLa
                 if (portraitLayout) {
                     mobileChatActive_ = true;
                 }
+                syncActiveCloudThread(0.0f, true);
                 return;
             }
         }
@@ -947,6 +1079,7 @@ void SocialPanel::handleClick(float px, float py, int screenW, int screenH, UiLa
                     if (portraitLayout) {
                         mobileChatActive_ = true;
                     }
+                    syncActiveCloudThread(0.0f, true);
                     return;
                 }
             }
@@ -961,6 +1094,7 @@ void SocialPanel::handleClick(float px, float py, int screenW, int screenH, UiLa
                     if (portraitLayout) {
                         mobileChatActive_ = true;
                     }
+                    syncActiveCloudThread(0.0f, true);
                     return;
                 }
             }
@@ -986,6 +1120,8 @@ void SocialPanel::handleClick(float px, float py, int screenW, int screenH, UiLa
             if (contains(pollSubmitRect_, px, py)) {
                 std::string q = draftPollQ_.empty() ? "TEAM VOTE?" : draftPollQ_;
                 th->messages.push_back({true, accountName_, q, "[POLL]", true, q, 1, 0});
+                const std::string threadId = makeThreadId(accountName_, *th, topTab_ == TopTab::Groups);
+                netManager_.sendCloudMessageAsync(threadId, accountName_, q, "[POLL]", nowMillis());
                 pollModalOpen_ = false;
                 beginInput(InputField::ChatMessage);
                 return;
@@ -1252,20 +1388,16 @@ void SocialPanel::render(
                       authMode_ == AuthMode::Login ? glm::vec4(0.14f, 0.54f, 0.72f, 1.0f) : glm::vec4(0.08f, 0.16f, 0.34f, 1.0f),
                       authMode_ == AuthMode::Login ? glm::vec4(0.24f, 0.74f, 0.86f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
                       glm::vec4(0.58f, 0.98f, 0.94f, 1.0f), borderPx);
-        const std::string lTxt = isAr ? "تسجيل دخول" : "LOGIN";
-        drawCenteredButtonLabel(font, uiShader, screenW, screenH, lTxt,
-                                authTabLoginRect_.x, authTabLoginRect_.y,
-                                authTabLoginRect_.w, authTabLoginRect_.h,
+        drawCenteredButtonLabel(font, uiShader, screenW, screenH, isAr ? "تسجيل دخول" : "LOGIN",
+                                authTabLoginRect_.x, authTabLoginRect_.y, authTabLoginRect_.w, authTabLoginRect_.h,
                                 glm::vec4(1.0f), 1.0f, portraitLayout ? 5.5f : 4.0f);
 
         drawDitherBox(uiShader, screenW, screenH, authTabCreateRect_,
                       authMode_ == AuthMode::CreateAccount ? glm::vec4(0.44f, 0.20f, 0.72f, 1.0f) : glm::vec4(0.08f, 0.16f, 0.34f, 1.0f),
                       authMode_ == AuthMode::CreateAccount ? glm::vec4(0.64f, 0.32f, 0.88f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
                       glm::vec4(0.88f, 0.68f, 1.0f, 1.0f), borderPx);
-        const std::string cTxt = isAr ? "انشاء حساب" : "CREATE ACCOUNT";
-        drawCenteredButtonLabel(font, uiShader, screenW, screenH, cTxt,
-                                authTabCreateRect_.x, authTabCreateRect_.y,
-                                authTabCreateRect_.w, authTabCreateRect_.h,
+        drawCenteredButtonLabel(font, uiShader, screenW, screenH, isAr ? "انشاء حساب" : "CREATE ACCOUNT",
+                                authTabCreateRect_.x, authTabCreateRect_.y, authTabCreateRect_.w, authTabCreateRect_.h,
                                 glm::vec4(1.0f), 1.0f, portraitLayout ? 5.5f : 4.0f);
 
         const float userY = authTabLoginRect_.y + tabH + (portraitLayout ? (24.0f * pScale) : 28.0f);
@@ -1317,33 +1449,45 @@ void SocialPanel::render(
             ? (isAr ? "انشاء ودخول" : "CREATE & ENTER")
             : (isAr ? "دخول" : "ENTER");
         drawCenteredButtonLabel(font, uiShader, screenW, screenH, subTxt,
-                                authSubmitRect_.x, authSubmitRect_.y,
-                                authSubmitRect_.w, authSubmitRect_.h,
+                                authSubmitRect_.x, authSubmitRect_.y, authSubmitRect_.w, authSubmitRect_.h,
                                 glm::vec4(1.0f), 1.0f, portraitLayout ? 6.0f : 4.0f);
         return;
     }
 
     const std::string logoutLabel = isAr ? "خروج" : "LOGOUT";
     const std::string& acctLabel = accountName_;
-
     const float tabGap = portraitLayout ? (8.0f * pScale) : 6.0f;
     const float searchW = portraitLayout ? (48.0f * pScale) : 42.0f;
+    const float bottomBarH = portraitLayout ? (46.0f * pScale) : 0.0f;
+    const float bottomMargin = portraitLayout ? (22.0f * pScale) : 0.0f;
+    const float bottomBarY = portraitLayout ? (fh - bottomMargin - bottomBarH) : topY;
 
-    if (portraitLayout) {
+    if (portraitLayout && !mobileChatActive_) {
         const float topAvailW = (closePageRect_.x - (8.0f * pScale)) - padX - searchW - (tabGap * 2.0f);
         const float tabW = std::max(60.0f, topAvailW * 0.5f);
-
         tabFriendsRect_ = {padX, topY, tabW, topH};
         tabGroupsRect_  = {tabFriendsRect_.x + tabFriendsRect_.w + tabGap, topY, tabW, topH};
         searchIconRect_ = {tabGroupsRect_.x + tabGroupsRect_.w + tabGap, topY, searchW, topH};
 
         const float searchStartX = padX;
         const float searchAvailW = (closePageRect_.x - (8.0f * pScale)) - searchStartX;
-        if (searchOpen_ && searchAvailW >= 80.0f) {
-            searchBarRect_ = {searchStartX, topY, searchAvailW, topH};
-        } else {
-            searchBarRect_ = {0.0f, 0.0f, 0.0f, 0.0f};
-        }
+        searchBarRect_ = (searchOpen_ && searchAvailW >= 80.0f)
+            ? RectF{searchStartX, topY, searchAvailW, topH}
+            : RectF{0.0f, 0.0f, 0.0f, 0.0f};
+
+        const float barGap = 10.0f * pScale;
+        const float barW = fw - padX * 2.0f;
+        const float logoutW = std::max(90.0f * pScale, barW * 0.34f);
+        const float badgeW = std::max(90.0f * pScale, barW - logoutW - barGap);
+        accountBadgeRect_ = {padX, bottomBarY, badgeW, bottomBarH};
+        logoutBtnRect_    = {accountBadgeRect_.x + accountBadgeRect_.w + barGap, bottomBarY, logoutW, bottomBarH};
+    } else if (portraitLayout && mobileChatActive_) {
+        tabFriendsRect_   = {};
+        tabGroupsRect_    = {};
+        searchIconRect_   = {};
+        searchBarRect_    = {};
+        accountBadgeRect_ = {};
+        logoutBtnRect_    = {};
     } else {
         const float logoutW = std::max(78.0f, font.measureTextWidth(logoutLabel, 1.5f) + 18.0f);
         logoutBtnRect_ = {closePageRect_.x - logoutW - 8.0f, topY, logoutW, topH};
@@ -1359,89 +1503,68 @@ void SocialPanel::render(
 
         const float searchStartX = searchIconRect_.x + searchIconRect_.w + 6.0f;
         const float searchAvailW = accountBadgeRect_.x - 8.0f - searchStartX;
-        if (searchOpen_ && searchAvailW >= 80.0f) {
-            searchBarRect_ = {searchStartX, topY, searchAvailW, topH};
-        } else {
-            searchBarRect_ = {0.0f, 0.0f, 0.0f, 0.0f};
+        searchBarRect_ = (searchOpen_ && searchAvailW >= 80.0f)
+            ? RectF{searchStartX, topY, searchAvailW, topH}
+            : RectF{};
+    }
+
+    if (!(portraitLayout && mobileChatActive_)) {
+        if (!searchOpen_ || searchBarRect_.w < 80.0f) {
+            drawDitherBox(uiShader, screenW, screenH, tabFriendsRect_,
+                          topTab_ == TopTab::Friends ? glm::vec4(0.14f, 0.54f, 0.72f, 1.0f) : glm::vec4(0.08f, 0.16f, 0.34f, 1.0f),
+                          topTab_ == TopTab::Friends ? glm::vec4(0.24f, 0.74f, 0.86f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
+                          topTab_ == TopTab::Friends ? glm::vec4(0.58f, 0.98f, 0.94f, 1.0f) : glm::vec4(0.46f, 0.58f, 0.86f, 1.0f), borderPx);
+            drawCenteredButtonLabel(font, uiShader, screenW, screenH, isAr ? "الاصدقاء" : "FRIENDS",
+                                    tabFriendsRect_.x, tabFriendsRect_.y, tabFriendsRect_.w, tabFriendsRect_.h,
+                                    glm::vec4(1.0f), 1.0f, portraitLayout ? 5.5f : 4.0f);
+
+            drawDitherBox(uiShader, screenW, screenH, tabGroupsRect_,
+                          topTab_ == TopTab::Groups ? glm::vec4(0.44f, 0.20f, 0.72f, 1.0f) : glm::vec4(0.08f, 0.16f, 0.34f, 1.0f),
+                          topTab_ == TopTab::Groups ? glm::vec4(0.64f, 0.32f, 0.88f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
+                          topTab_ == TopTab::Groups ? glm::vec4(0.88f, 0.68f, 1.0f, 1.0f) : glm::vec4(0.46f, 0.58f, 0.86f, 1.0f), borderPx);
+            drawCenteredButtonLabel(font, uiShader, screenW, screenH, isAr ? "المجموعات" : "GROUPS",
+                                    tabGroupsRect_.x, tabGroupsRect_.y, tabGroupsRect_.w, tabGroupsRect_.h,
+                                    glm::vec4(1.0f), 1.0f, portraitLayout ? 5.5f : 4.0f);
+
+            const bool flashing = (searchFlashTimer_ > 0.0f);
+            drawDitherBox(uiShader, screenW, screenH, searchIconRect_,
+                          flashing ? glm::vec4(0.26f, 0.82f, 0.88f, 1.0f) : glm::vec4(0.10f, 0.22f, 0.42f, 1.0f),
+                          flashing ? glm::vec4(0.44f, 0.96f, 0.94f, 1.0f) : glm::vec4(0.18f, 0.34f, 0.58f, 1.0f),
+                          flashing ? glm::vec4(0.92f, 1.0f, 0.98f, 1.0f) : glm::vec4(0.52f, 0.96f, 0.92f, 1.0f), borderPx);
+            drawMagnifierIcon(uiShader, screenW, screenH, searchIconRect_,
+                              glm::vec4(0.88f, 1.0f, 0.98f, 1.0f), glm::vec4(0.56f, 0.94f, 0.90f, 1.0f));
         }
-    }
 
-    if (!searchOpen_ || searchBarRect_.w < 80.0f) {
-        drawDitherBox(uiShader, screenW, screenH, tabFriendsRect_,
-                      topTab_ == TopTab::Friends ? glm::vec4(0.14f, 0.54f, 0.72f, 1.0f) : glm::vec4(0.08f, 0.16f, 0.34f, 1.0f),
-                      topTab_ == TopTab::Friends ? glm::vec4(0.24f, 0.74f, 0.86f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
-                      topTab_ == TopTab::Friends ? glm::vec4(0.58f, 0.98f, 0.94f, 1.0f) : glm::vec4(0.46f, 0.58f, 0.86f, 1.0f), borderPx);
-        const std::string fTxt = isAr ? "الاصدقاء" : "FRIENDS";
-        drawCenteredButtonLabel(font, uiShader, screenW, screenH, fTxt,
-                                tabFriendsRect_.x, tabFriendsRect_.y,
-                                tabFriendsRect_.w, tabFriendsRect_.h,
-                                glm::vec4(1.0f), 1.0f, portraitLayout ? 5.5f : 4.0f);
+        if (searchOpen_ && searchBarRect_.w >= 80.0f) {
+            drawDitherBox(uiShader, screenW, screenH, searchBarRect_,
+                          glm::vec4(0.08f, 0.18f, 0.38f, 1.0f), glm::vec4(0.14f, 0.28f, 0.52f, 1.0f),
+                          glm::vec4(0.46f, 0.95f, 0.90f, 1.0f), borderPx);
+            std::string sDisp = searchQuery_.empty()
+                ? (isAr ? "بحث..." : "SEARCH...")
+                : (searchQuery_ + (activeInput_ == InputField::UnifiedSearch ? "_" : ""));
+            drawTextClipped(uiShader, font, screenW, screenH, sDisp,
+                            searchBarRect_.x + (portraitLayout ? 8.0f * pScale : 8.0f),
+                            searchBarRect_.y + (portraitLayout ? 10.0f * pScale * 0.55f : 10.0f),
+                            portraitLayout ? (1.6f * pScale * 0.65f) : 1.6f,
+                            searchQuery_.empty() ? glm::vec4(0.66f, 0.80f, 0.96f, 1.0f) : glm::vec4(1.0f),
+                            searchBarRect_.w - (portraitLayout ? 16.0f * pScale : 16.0f));
+        }
 
-        drawDitherBox(uiShader, screenW, screenH, tabGroupsRect_,
-                      topTab_ == TopTab::Groups ? glm::vec4(0.44f, 0.20f, 0.72f, 1.0f) : glm::vec4(0.08f, 0.16f, 0.34f, 1.0f),
-                      topTab_ == TopTab::Groups ? glm::vec4(0.64f, 0.32f, 0.88f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
-                      topTab_ == TopTab::Groups ? glm::vec4(0.88f, 0.68f, 1.0f, 1.0f) : glm::vec4(0.46f, 0.58f, 0.86f, 1.0f), borderPx);
-        const std::string gTxt = isAr ? "المجموعات" : "GROUPS";
-        drawCenteredButtonLabel(font, uiShader, screenW, screenH, gTxt,
-                                tabGroupsRect_.x, tabGroupsRect_.y,
-                                tabGroupsRect_.w, tabGroupsRect_.h,
-                                glm::vec4(1.0f), 1.0f, portraitLayout ? 5.5f : 4.0f);
+        if (!portraitLayout) {
+            drawDitherBox(uiShader, screenW, screenH, accountBadgeRect_,
+                          glm::vec4(0.12f, 0.26f, 0.52f, 1.0f), glm::vec4(0.22f, 0.44f, 0.74f, 1.0f),
+                          glm::vec4(0.48f, 0.92f, 0.96f, 1.0f), borderPx);
+            drawCenteredButtonLabel(font, uiShader, screenW, screenH, acctLabel,
+                                    accountBadgeRect_.x, accountBadgeRect_.y, accountBadgeRect_.w, accountBadgeRect_.h,
+                                    glm::vec4(0.92f, 0.99f, 1.0f, 1.0f));
 
-        const bool flashing = (searchFlashTimer_ > 0.0f);
-        drawDitherBox(uiShader, screenW, screenH, searchIconRect_,
-                      flashing ? glm::vec4(0.26f, 0.82f, 0.88f, 1.0f) : glm::vec4(0.10f, 0.22f, 0.42f, 1.0f),
-                      flashing ? glm::vec4(0.44f, 0.96f, 0.94f, 1.0f) : glm::vec4(0.18f, 0.34f, 0.58f, 1.0f),
-                      flashing ? glm::vec4(0.92f, 1.0f, 0.98f, 1.0f) : glm::vec4(0.52f, 0.96f, 0.92f, 1.0f), borderPx);
-        drawMagnifierIcon(uiShader, screenW, screenH, searchIconRect_,
-                          glm::vec4(0.88f, 1.0f, 0.98f, 1.0f),
-                          glm::vec4(0.56f, 0.94f, 0.90f, 1.0f));
-    }
-
-    if (searchOpen_ && searchBarRect_.w >= 80.0f) {
-        drawDitherBox(uiShader, screenW, screenH, searchBarRect_,
-                      glm::vec4(0.08f, 0.18f, 0.38f, 1.0f),
-                      glm::vec4(0.14f, 0.28f, 0.52f, 1.0f),
-                      glm::vec4(0.46f, 0.95f, 0.90f, 1.0f), borderPx);
-        std::string sDisp = searchQuery_.empty()
-            ? (isAr ? "بحث..." : "SEARCH...")
-            : (searchQuery_ + (activeInput_ == InputField::UnifiedSearch ? "_" : ""));
-        drawTextClipped(uiShader, font, screenW, screenH, sDisp,
-                        searchBarRect_.x + (portraitLayout ? 8.0f * pScale : 8.0f),
-                        searchBarRect_.y + (portraitLayout ? 10.0f * pScale * 0.55f : 10.0f),
-                        portraitLayout ? (1.6f * pScale * 0.65f) : 1.6f,
-                        searchQuery_.empty() ? glm::vec4(0.66f, 0.80f, 0.96f, 1.0f) : glm::vec4(1.0f),
-                        searchBarRect_.w - (portraitLayout ? 16.0f * pScale : 16.0f));
-    }
-
-    const float bottomBarH = portraitLayout ? (46.0f * pScale) : 0.0f;
-    const float bottomMargin = portraitLayout ? (22.0f * pScale) : 0.0f;
-    const float bottomBarY = portraitLayout ? (fh - bottomMargin - bottomBarH) : topY;
-
-    if (portraitLayout && !mobileChatActive_) {
-        const float barGap = 10.0f * pScale;
-        const float barW = fw - padX * 2.0f;
-        const float logoutW = std::max(90.0f * pScale, barW * 0.34f);
-        const float badgeW = std::max(90.0f * pScale, barW - logoutW - barGap);
-        accountBadgeRect_ = {padX, bottomBarY, badgeW, bottomBarH};
-        logoutBtnRect_    = {accountBadgeRect_.x + accountBadgeRect_.w + barGap, bottomBarY, logoutW, bottomBarH};
-    } else if (!portraitLayout) {
-        drawDitherBox(uiShader, screenW, screenH, accountBadgeRect_,
-                      glm::vec4(0.12f, 0.26f, 0.52f, 1.0f),
-                      glm::vec4(0.22f, 0.44f, 0.74f, 1.0f),
-                      glm::vec4(0.48f, 0.92f, 0.96f, 1.0f), borderPx);
-        drawCenteredButtonLabel(font, uiShader, screenW, screenH, acctLabel,
-                                accountBadgeRect_.x, accountBadgeRect_.y,
-                                accountBadgeRect_.w, accountBadgeRect_.h,
-                                glm::vec4(0.92f, 0.99f, 1.0f, 1.0f));
-
-        drawDitherBox(uiShader, screenW, screenH, logoutBtnRect_,
-                      glm::vec4(0.36f, 0.14f, 0.46f, 1.0f),
-                      glm::vec4(0.54f, 0.18f, 0.52f, 1.0f),
-                      glm::vec4(0.95f, 0.64f, 0.88f, 1.0f), borderPx);
-        drawCenteredButtonLabel(font, uiShader, screenW, screenH, logoutLabel,
-                                logoutBtnRect_.x, logoutBtnRect_.y,
-                                logoutBtnRect_.w, logoutBtnRect_.h,
-                                glm::vec4(1.0f, 0.92f, 0.96f, 1.0f));
+            drawDitherBox(uiShader, screenW, screenH, logoutBtnRect_,
+                          glm::vec4(0.36f, 0.14f, 0.46f, 1.0f), glm::vec4(0.54f, 0.18f, 0.52f, 1.0f),
+                          glm::vec4(0.95f, 0.64f, 0.88f, 1.0f), borderPx);
+            drawCenteredButtonLabel(font, uiShader, screenW, screenH, logoutLabel,
+                                    logoutBtnRect_.x, logoutBtnRect_.y, logoutBtnRect_.w, logoutBtnRect_.h,
+                                    glm::vec4(1.0f, 0.92f, 0.96f, 1.0f));
+        }
     }
 
     const float bodyTop = topY + topH + (portraitLayout ? (10.0f * pScale) : 12.0f);
@@ -1457,8 +1580,7 @@ void SocialPanel::render(
     const bool showLeftPane = !(portraitLayout && mobileChatActive_);
     if (showLeftPane) {
         drawDitherBox(uiShader, screenW, screenH, leftPane,
-                      glm::vec4(0.07f, 0.14f, 0.32f, 1.0f),
-                      glm::vec4(0.13f, 0.18f, 0.42f, 1.0f),
+                      glm::vec4(0.07f, 0.14f, 0.32f, 1.0f), glm::vec4(0.13f, 0.18f, 0.42f, 1.0f),
                       glm::vec4(0.42f, 0.82f, 0.98f, 1.0f), borderPx);
 
         if (wizardStep_ != WizardStep::None) {
@@ -1471,19 +1593,11 @@ void SocialPanel::render(
 
             if (wizardStep_ == WizardStep::Step4Loading) {
                 const std::string cLbl = isAr ? "انشاء المجموعة" : "CREATING";
+                const float lScale = 1.9f * (portraitLayout ? pScale * 0.65f : 1.0f);
                 font.drawText(uiShader, screenW, screenH, cLbl,
-                              ix + (iw - font.measureTextWidth(cLbl, 1.9f * pScale * 0.65f)) * 0.5f,
-                              leftPane.y + leftPane.h * 0.42f, 1.9f * (portraitLayout ? pScale * 0.65f : 1.0f),
+                              ix + (iw - font.measureTextWidth(cLbl, lScale)) * 0.5f,
+                              leftPane.y + leftPane.h * 0.42f, lScale,
                               glm::vec4(0.45f, 0.98f, 0.92f, 1.0f));
-                for (int d = 0; d < 3; ++d) {
-                    float bob = std::sin(wizardTimer_ * 7.0f - static_cast<float>(d) * 0.9f) * (6.0f * pScale);
-                    drawDitherQuad(uiShader, screenW, screenH,
-                                   ix + iw * 0.5f - (24.0f * pScale) + static_cast<float>(d) * (20.0f * pScale),
-                                   leftPane.y + leftPane.h * 0.52f + bob,
-                                   9.0f * pScale, 9.0f * pScale,
-                                   glm::vec4(0.36f, 0.95f, 0.88f, 1.0f),
-                                   glm::vec4(0.76f, 0.44f, 0.96f, 1.0f));
-                }
                 return;
             }
 
@@ -1494,415 +1608,170 @@ void SocialPanel::render(
                                     wizardBackRect_.x, wizardBackRect_.y, wizardBackRect_.w, wizardBackRect_.h,
                                     glm::vec4(1.0f), 1.0f, portraitLayout ? 5.0f : 4.0f);
 
-            const char* nxt = (wizardStep_ == WizardStep::Step3Privacy)
-                ? (isAr ? "انشاء" : "DONE")
-                : (isAr ? "التالي" : "NEXT");
+            const char* nxt = (wizardStep_ == WizardStep::Step3Privacy) ? (isAr ? "انشاء" : "DONE") : (isAr ? "التالي" : "NEXT");
             drawDitherBox(uiShader, screenW, screenH, wizardNextRect_,
                           glm::vec4(0.12f, 0.54f, 0.64f, 1.0f), glm::vec4(0.18f, 0.72f, 0.78f, 1.0f),
                           glm::vec4(0.62f, 0.98f, 0.94f, 1.0f), borderPx);
             drawCenteredButtonLabel(font, uiShader, screenW, screenH, nxt,
                                     wizardNextRect_.x, wizardNextRect_.y, wizardNextRect_.w, wizardNextRect_.h,
                                     glm::vec4(1.0f), 1.0f, portraitLayout ? 5.0f : 4.0f);
-
-            const float wizTitleScale = portraitLayout ? (1.7f * pScale * 0.65f) : 1.7f;
-            if (wizardStep_ == WizardStep::Step1Friends) {
-                font.drawText(uiShader, screenW, screenH, isAr ? "1. اختر الاصدقاء" : "1. INVITE FRIENDS",
-                              ix, leftPane.y + pad, wizTitleScale, glm::vec4(0.45f, 0.98f, 0.92f, 1.0f));
-                const int cnt = std::min<int>(6, static_cast<int>(friendsList_.size()));
-                const float rowH = portraitLayout ? (44.0f * pScale) : 30.0f;
-                const float rowStep = portraitLayout ? (52.0f * pScale) : 36.0f;
-                for (int i = 0; i < cnt; ++i) {
-                    wizardRowRects_[i] = {ix, leftPane.y + pad + (24.0f * pScale) + static_cast<float>(i) * rowStep, iw, rowH};
-                    bool chk = (i < static_cast<int>(wizardFriendChecks_.size())) && wizardFriendChecks_[i];
-                    drawDitherBox(uiShader, screenW, screenH, wizardRowRects_[i],
-                                  chk ? glm::vec4(0.12f, 0.48f, 0.58f, 1.0f) : glm::vec4(0.09f, 0.18f, 0.38f, 1.0f),
-                                  chk ? glm::vec4(0.20f, 0.68f, 0.74f, 1.0f) : glm::vec4(0.15f, 0.26f, 0.50f, 1.0f),
-                                  glm::vec4(0.56f, 0.92f, 0.96f, 1.0f), borderPx);
-                    drawTextClipped(uiShader, font, screenW, screenH,
-                                    (chk ? "[X] " : "[ ] ") + friendsList_[i].peerName,
-                                    wizardRowRects_[i].x + (8.0f * pScale),
-                                    wizardRowRects_[i].y + rowH * 0.26f,
-                                    portraitLayout ? (1.6f * pScale * 0.65f) : 1.6f,
-                                    glm::vec4(1.0f), iw - (16.0f * pScale));
-                }
-            } else if (wizardStep_ == WizardStep::Step2Name) {
-                font.drawText(uiShader, screenW, screenH, isAr ? "2. اسم المجموعة" : "2. GROUP NAME",
-                              ix, leftPane.y + pad, wizTitleScale, glm::vec4(0.45f, 0.98f, 0.92f, 1.0f));
-                const float nameH = portraitLayout ? (48.0f * pScale) : 40.0f;
-                wizardNameRect_ = {ix, leftPane.y + (48.0f * pScale), iw, nameH};
-                drawDitherBox(uiShader, screenW, screenH, wizardNameRect_,
-                              glm::vec4(0.10f, 0.22f, 0.44f, 1.0f), glm::vec4(0.18f, 0.34f, 0.62f, 1.0f),
-                              glm::vec4(0.56f, 0.96f, 0.92f, 1.0f), borderPx);
-                drawTextClipped(uiShader, font, screenW, screenH,
-                                draftGroupName_ + (activeInput_ == InputField::NewGroupName ? "_" : ""),
-                                wizardNameRect_.x + (10.0f * pScale),
-                                wizardNameRect_.y + nameH * 0.25f,
-                                portraitLayout ? (1.7f * pScale * 0.65f) : 1.7f,
-                                glm::vec4(1.0f), iw - (20.0f * pScale));
-            } else {
-                font.drawText(uiShader, screenW, screenH, isAr ? "3. نوع المجموعة" : "3. PRIVACY",
-                              ix, leftPane.y + pad, wizTitleScale, glm::vec4(0.45f, 0.98f, 0.92f, 1.0f));
-                const float privH = portraitLayout ? (48.0f * pScale) : 38.0f;
-                wizardPubRect_  = {ix, leftPane.y + (48.0f * pScale), iw, privH};
-                wizardPrivRect_ = {ix, wizardPubRect_.y + privH + (10.0f * pScale), iw, privH};
-                drawDitherBox(uiShader, screenW, screenH, wizardPubRect_,
-                              draftGroupPublic_ ? glm::vec4(0.12f, 0.56f, 0.66f, 1.0f) : glm::vec4(0.09f, 0.16f, 0.34f, 1.0f),
-                              draftGroupPublic_ ? glm::vec4(0.22f, 0.76f, 0.82f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
-                              glm::vec4(0.56f, 0.98f, 0.94f, 1.0f), borderPx);
-                drawCenteredButtonLabel(font, uiShader, screenW, screenH, isAr ? "عامة PUBLIC" : "PUBLIC",
-                                        wizardPubRect_.x, wizardPubRect_.y, wizardPubRect_.w, wizardPubRect_.h,
-                                        glm::vec4(1.0f), 1.0f, portraitLayout ? 5.0f : 4.0f);
-
-                drawDitherBox(uiShader, screenW, screenH, wizardPrivRect_,
-                              !draftGroupPublic_ ? glm::vec4(0.46f, 0.20f, 0.76f, 1.0f) : glm::vec4(0.09f, 0.16f, 0.34f, 1.0f),
-                              !draftGroupPublic_ ? glm::vec4(0.66f, 0.34f, 0.92f, 1.0f) : glm::vec4(0.14f, 0.24f, 0.46f, 1.0f),
-                              glm::vec4(0.88f, 0.68f, 1.0f, 1.0f), borderPx);
-                drawCenteredButtonLabel(font, uiShader, screenW, screenH, isAr ? "خاصة PRIVATE" : "PRIVATE",
-                                        wizardPrivRect_.x, wizardPrivRect_.y, wizardPrivRect_.w, wizardPrivRect_.h,
-                                        glm::vec4(1.0f), 1.0f, portraitLayout ? 5.0f : 4.0f);
-            }
-            return;
-        }
-
-        const float listPad = portraitLayout ? (10.0f * pScale) : 12.0f;
-        float listStartY = leftPane.y + listPad;
-        if (topTab_ == TopTab::Groups) {
-            const float createH = portraitLayout ? (48.0f * pScale) : 34.0f;
-            leftCreateGroupRect_ = {leftPane.x + listPad, listStartY, leftPane.w - listPad * 2.0f, createH};
-            drawDitherBox(uiShader, screenW, screenH, leftCreateGroupRect_,
-                          glm::vec4(0.38f, 0.18f, 0.68f, 1.0f),
-                          glm::vec4(0.16f, 0.48f, 0.72f, 1.0f),
-                          glm::vec4(0.76f, 0.92f, 1.00f, 1.0f), borderPx);
-            const std::string cBtn = isAr ? "+ مجموعة جديدة" : "+ NEW GROUP";
-            drawCenteredButtonLabel(font, uiShader, screenW, screenH, cBtn,
-                                    leftCreateGroupRect_.x, leftCreateGroupRect_.y,
-                                    leftCreateGroupRect_.w, leftCreateGroupRect_.h,
-                                    glm::vec4(1.0f), 1.0f, portraitLayout ? 5.5f : 4.0f);
-            listStartY += createH + (portraitLayout ? (10.0f * pScale) : 10.0f);
-        }
-
-        const float cardH = portraitLayout ? (54.0f * pScale) : 36.0f;
-        const float cardStep = portraitLayout ? (cardH + 10.0f * pScale) : 42.0f;
-        const float cardScale = portraitLayout ? (1.7f * pScale * 0.65f) : 1.7f;
-
-        if (searchOpen_ && !searchQuery_.empty()) {
-            auto hits = computeSearchHits();
-            if (hits.empty()) {
-                const std::string emptyLbl = isAr ? "فارغ" : "EMPTY";
-                const float ew = font.measureTextWidth(emptyLbl, 2.2f);
-                const float eh = font.lineHeight(2.2f);
-                font.drawText(uiShader, screenW, screenH, emptyLbl,
-                              leftPane.x + (leftPane.w - ew) * 0.5f,
-                              listStartY + ((leftPane.y + leftPane.h - listStartY) - eh) * 0.5f,
-                              2.2f, glm::vec4(0.68f, 0.84f, 1.00f, 1.0f));
-            } else {
-                const int drawH = std::min<int>(6, static_cast<int>(hits.size()));
-                for (int i = 0; i < drawH; ++i) {
-                    searchResultRects_[i] = {
-                        leftPane.x + listPad,
-                        listStartY + static_cast<float>(i) * cardStep,
-                        leftPane.w - listPad * 2.0f,
-                        cardH
-                    };
-                    drawDitherBox(uiShader, screenW, screenH, searchResultRects_[i],
-                                  glm::vec4(0.14f, 0.24f, 0.54f, 1.0f),
-                                  glm::vec4(0.28f, 0.18f, 0.62f, 1.0f),
-                                  glm::vec4(0.64f, 0.98f, 0.94f, 1.0f), borderPx);
-                    std::string label = hits[i].label + (hits[i].isGroup ? " [GROUP]" : " [USER]");
-                    const float textH = font.lineHeight(cardScale);
-                    drawTextClipped(uiShader, font, screenW, screenH, label,
-                                    searchResultRects_[i].x + (12.0f * pScale),
-                                    searchResultRects_[i].y + (cardH - textH) * 0.5f,
-                                    cardScale, glm::vec4(1.0f),
-                                    searchResultRects_[i].w - (24.0f * pScale));
-                }
-            }
         } else {
-            const int count = (topTab_ == TopTab::Friends)
-                ? static_cast<int>(friendsList_.size())
-                : static_cast<int>(groupsList_.size());
+            const float listPad = portraitLayout ? (10.0f * pScale) : 12.0f;
+            float listStartY = leftPane.y + listPad;
+            if (topTab_ == TopTab::Groups) {
+                const float createH = portraitLayout ? (48.0f * pScale) : 34.0f;
+                leftCreateGroupRect_ = {leftPane.x + listPad, listStartY, leftPane.w - listPad * 2.0f, createH};
+                drawDitherBox(uiShader, screenW, screenH, leftCreateGroupRect_,
+                              glm::vec4(0.38f, 0.18f, 0.68f, 1.0f), glm::vec4(0.16f, 0.48f, 0.72f, 1.0f),
+                              glm::vec4(0.76f, 0.92f, 1.00f, 1.0f), borderPx);
+                drawCenteredButtonLabel(font, uiShader, screenW, screenH, isAr ? "+ مجموعة جديدة" : "+ NEW GROUP",
+                                        leftCreateGroupRect_.x, leftCreateGroupRect_.y, leftCreateGroupRect_.w, leftCreateGroupRect_.h,
+                                        glm::vec4(1.0f), 1.0f, portraitLayout ? 5.5f : 4.0f);
+                listStartY += createH + (portraitLayout ? (10.0f * pScale) : 10.0f);
+            }
 
-            if (count == 0) {
-                const std::string emptyLbl = isAr ? "فارغ" : "EMPTY";
-                const float ew = font.measureTextWidth(emptyLbl, 2.2f);
-                const float eh = font.lineHeight(2.2f);
-                font.drawText(uiShader, screenW, screenH, emptyLbl,
-                              leftPane.x + (leftPane.w - ew) * 0.5f,
-                              listStartY + ((leftPane.y + leftPane.h - listStartY) - eh) * 0.5f,
-                              2.2f, glm::vec4(0.68f, 0.84f, 1.00f, 1.0f));
-            } else {
-                const int drawN = std::min<int>(6, count);
-                for (int i = 0; i < drawN; ++i) {
-                    leftItemRects_[i] = {
-                        leftPane.x + listPad,
-                        listStartY + static_cast<float>(i) * cardStep,
-                        leftPane.w - listPad * 2.0f,
-                        cardH
-                    };
-                    bool active = (topTab_ == TopTab::Friends) ? (i == selectedFriendIdx_) : (i == selectedGroupIdx_);
-                    drawDitherBox(uiShader, screenW, screenH, leftItemRects_[i],
-                                  active ? glm::vec4(0.14f, 0.52f, 0.68f, 1.0f) : glm::vec4(0.09f, 0.18f, 0.38f, 1.0f),
-                                  active ? glm::vec4(0.24f, 0.72f, 0.84f, 1.0f) : glm::vec4(0.16f, 0.26f, 0.50f, 1.0f),
-                                  active ? glm::vec4(0.64f, 0.98f, 0.94f, 1.0f) : glm::vec4(0.46f, 0.64f, 0.92f, 1.0f), borderPx);
-
-                    const std::string& label = (topTab_ == TopTab::Friends)
-                        ? friendsList_[i].peerName
-                        : (groupsList_[i].peerName + " (" + std::to_string(groupsList_[i].members.size()) + ")");
-                    const float textH = font.lineHeight(cardScale);
-                    drawTextClipped(uiShader, font, screenW, screenH, label,
-                                    leftItemRects_[i].x + (12.0f * pScale),
-                                    leftItemRects_[i].y + (cardH - textH) * 0.5f,
-                                    cardScale, glm::vec4(1.0f),
-                                    leftItemRects_[i].w - (24.0f * pScale));
-                }
+            const float cardH = portraitLayout ? (54.0f * pScale) : 36.0f;
+            const float cardStep = portraitLayout ? (cardH + 10.0f * pScale) : 42.0f;
+            const float cardScale = portraitLayout ? (1.7f * pScale * 0.65f) : 1.7f;
+            const int count = (topTab_ == TopTab::Friends) ? static_cast<int>(friendsList_.size()) : static_cast<int>(groupsList_.size());
+            const int drawN = std::min<int>(6, count);
+            for (int i = 0; i < drawN; ++i) {
+                leftItemRects_[i] = {leftPane.x + listPad, listStartY + static_cast<float>(i) * cardStep, leftPane.w - listPad * 2.0f, cardH};
+                bool active = (topTab_ == TopTab::Friends) ? (i == selectedFriendIdx_) : (i == selectedGroupIdx_);
+                drawDitherBox(uiShader, screenW, screenH, leftItemRects_[i],
+                              active ? glm::vec4(0.14f, 0.52f, 0.68f, 1.0f) : glm::vec4(0.09f, 0.18f, 0.38f, 1.0f),
+                              active ? glm::vec4(0.24f, 0.72f, 0.84f, 1.0f) : glm::vec4(0.16f, 0.26f, 0.50f, 1.0f),
+                              active ? glm::vec4(0.64f, 0.98f, 0.94f, 1.0f) : glm::vec4(0.46f, 0.64f, 0.92f, 1.0f), borderPx);
+                const std::string& label = (topTab_ == TopTab::Friends)
+                    ? friendsList_[i].peerName
+                    : (groupsList_[i].peerName + " (" + std::to_string(groupsList_[i].members.size()) + ")");
+                drawTextClipped(uiShader, font, screenW, screenH, label,
+                                leftItemRects_[i].x + (12.0f * pScale),
+                                leftItemRects_[i].y + (cardH - font.lineHeight(cardScale)) * 0.5f,
+                                cardScale, glm::vec4(1.0f), leftItemRects_[i].w - (24.0f * pScale));
             }
         }
 
         if (portraitLayout) {
             drawDitherBox(uiShader, screenW, screenH, accountBadgeRect_,
-                          glm::vec4(0.12f, 0.26f, 0.52f, 1.0f),
-                          glm::vec4(0.22f, 0.44f, 0.74f, 1.0f),
+                          glm::vec4(0.12f, 0.26f, 0.52f, 1.0f), glm::vec4(0.22f, 0.44f, 0.74f, 1.0f),
                           glm::vec4(0.48f, 0.92f, 0.96f, 1.0f), borderPx);
             drawCenteredButtonLabel(font, uiShader, screenW, screenH, acctLabel,
-                                    accountBadgeRect_.x, accountBadgeRect_.y,
-                                    accountBadgeRect_.w, accountBadgeRect_.h,
-                                    glm::vec4(0.92f, 0.99f, 1.0f, 1.0f),
-                                    1.0f, 5.5f);
+                                    accountBadgeRect_.x, accountBadgeRect_.y, accountBadgeRect_.w, accountBadgeRect_.h,
+                                    glm::vec4(0.92f, 0.99f, 1.0f, 1.0f), 1.0f, 5.5f);
 
             drawDitherBox(uiShader, screenW, screenH, logoutBtnRect_,
-                          glm::vec4(0.36f, 0.14f, 0.46f, 1.0f),
-                          glm::vec4(0.54f, 0.18f, 0.52f, 1.0f),
+                          glm::vec4(0.36f, 0.14f, 0.46f, 1.0f), glm::vec4(0.54f, 0.18f, 0.52f, 1.0f),
                           glm::vec4(0.95f, 0.64f, 0.88f, 1.0f), borderPx);
             drawCenteredButtonLabel(font, uiShader, screenW, screenH, logoutLabel,
-                                    logoutBtnRect_.x, logoutBtnRect_.y,
-                                    logoutBtnRect_.w, logoutBtnRect_.h,
-                                    glm::vec4(1.0f, 0.92f, 0.96f, 1.0f),
-                                    1.0f, 5.5f);
+                                    logoutBtnRect_.x, logoutBtnRect_.y, logoutBtnRect_.w, logoutBtnRect_.h,
+                                    glm::vec4(1.0f, 0.92f, 0.96f, 1.0f), 1.0f, 5.5f);
         }
     }
 
     const DirectThread* th = currentThread();
-    if (th == nullptr) {
-        return;
-    }
-    if (portraitLayout && !mobileChatActive_) {
-        return;
-    }
+    if (th != nullptr && (!portraitLayout || mobileChatActive_)) {
+        const float rightX = portraitLayout ? padX : (leftPane.x + leftPane.w + 14.0f);
+        const float rightW = portraitLayout
+            ? std::max(160.0f, fw - padX * 2.0f)
+            : std::max(160.0f, (fw - 14.0f) - (leftPane.x + leftPane.w + 14.0f));
+        RectF rightPane{rightX, bodyTop, rightW, bodyH};
+        drawDitherBox(uiShader, screenW, screenH, rightPane,
+                      glm::vec4(0.08f, 0.12f, 0.28f, 1.0f), glm::vec4(0.15f, 0.14f, 0.38f, 1.0f),
+                      glm::vec4(0.66f, 0.54f, 0.98f, 1.0f), borderPx);
 
-    const float rightX = portraitLayout ? padX : (leftPane.x + leftPane.w + 14.0f);
-    const float rightW = portraitLayout
-        ? std::max(160.0f, fw - padX * 2.0f)
-        : std::max(160.0f, (fw - 14.0f) - (leftPane.x + leftPane.w + 14.0f));
-    RectF rightPane{rightX, bodyTop, rightW, bodyH};
-
-    drawDitherBox(uiShader, screenW, screenH, rightPane,
-                  glm::vec4(0.08f, 0.12f, 0.28f, 1.0f),
-                  glm::vec4(0.15f, 0.14f, 0.38f, 1.0f),
-                  glm::vec4(0.66f, 0.54f, 0.98f, 1.0f), borderPx);
-
-    const float chatPad = portraitLayout ? (10.0f * pScale) : 12.0f;
-    const float chatHdrH = portraitLayout ? (46.0f * pScale) : 38.0f;
-
-    portraitBackRect_ = {0.0f, 0.0f, 0.0f, 0.0f};
-    float backW = 0.0f;
-    if (portraitLayout && mobileChatActive_) {
-        backW = chatHdrH;
-        portraitBackRect_ = {rightPane.x + chatPad, rightPane.y + chatPad, backW, chatHdrH};
-        drawDitherBox(uiShader, screenW, screenH, portraitBackRect_,
-                      glm::vec4(0.16f, 0.32f, 0.62f, 1.0f),
-                      glm::vec4(0.28f, 0.20f, 0.64f, 1.0f),
-                      glm::vec4(0.62f, 0.98f, 0.94f, 1.0f), borderPx);
-        drawCenteredButtonLabel(font, uiShader, screenW, screenH, "<-",
-                                portraitBackRect_.x, portraitBackRect_.y,
-                                portraitBackRect_.w, portraitBackRect_.h,
-                                glm::vec4(1.0f), 1.0f, 5.5f);
-    }
-
-    const float addW = (topTab_ == TopTab::Groups) ? (portraitLayout ? chatHdrH : 36.0f) : 0.0f;
-    const float headerX = rightPane.x + chatPad + (backW > 0.0f ? (backW + (8.0f * pScale)) : 0.0f);
-    chatHeaderRect_ = {
-        headerX,
-        rightPane.y + chatPad,
-        std::max(80.0f, (rightPane.x + rightPane.w - chatPad) - headerX - (addW > 0.0f ? (addW + (8.0f * (portraitLayout ? pScale : 1.0f))) : 0.0f)),
-        chatHdrH
-    };
-    drawDitherBox(uiShader, screenW, screenH, chatHeaderRect_,
-                  glm::vec4(0.12f, 0.26f, 0.50f, 1.0f),
-                  glm::vec4(0.24f, 0.18f, 0.54f, 1.0f),
-                  glm::vec4(0.54f, 0.95f, 0.90f, 1.0f), borderPx);
-
-    const float hdrScale = portraitLayout ? (1.8f * pScale * 0.65f) : 1.8f;
-    std::string hTitle = th->peerName + "  [" + std::to_string(th->members.size()) + "]";
-    drawTextClipped(uiShader, font, screenW, screenH, hTitle,
-                    chatHeaderRect_.x + (12.0f * (portraitLayout ? pScale : 1.0f)),
-                    chatHeaderRect_.y + (chatHdrH - font.lineHeight(hdrScale)) * 0.5f,
-                    hdrScale, glm::vec4(0.92f, 0.99f, 1.0f, 1.0f),
-                    chatHeaderRect_.w - (24.0f * (portraitLayout ? pScale : 1.0f)));
-
-    if (topTab_ == TopTab::Groups) {
-        chatAddMemberRect_ = {
-            chatHeaderRect_.x + chatHeaderRect_.w + (8.0f * (portraitLayout ? pScale : 1.0f)),
-            rightPane.y + chatPad,
-            addW,
-            chatHdrH
-        };
-        drawDitherBox(uiShader, screenW, screenH, chatAddMemberRect_,
-                      glm::vec4(0.14f, 0.56f, 0.64f, 1.0f),
-                      glm::vec4(0.22f, 0.74f, 0.76f, 1.0f),
-                      glm::vec4(0.68f, 1.00f, 0.94f, 1.0f), borderPx);
-        drawCenteredButtonLabel(font, uiShader, screenW, screenH, "+",
-                                chatAddMemberRect_.x, chatAddMemberRect_.y,
-                                chatAddMemberRect_.w, chatAddMemberRect_.h,
-                                glm::vec4(1.0f), 1.0f, portraitLayout ? 6.0f : 4.0f);
-    }
-
-    if (membersModalOpen_) {
-        const float memH = portraitLayout ? (46.0f * pScale) : 96.0f;
-        RectF memBox{rightPane.x + chatPad * 1.5f, rightPane.y + chatPad + chatHdrH + (6.0f * pScale), rightPane.w - chatPad * 3.0f, memH};
-        drawDitherBox(uiShader, screenW, screenH, memBox,
-                      glm::vec4(0.14f, 0.18f, 0.42f, 1.0f),
-                      glm::vec4(0.28f, 0.16f, 0.56f, 1.0f),
-                      glm::vec4(0.88f, 0.68f, 1.00f, 1.0f), borderPx);
-        std::string joinedMembers;
-        for (size_t i = 0; i < th->members.size(); ++i) {
-            if (i > 0) joinedMembers += ", ";
-            joinedMembers += th->members[i];
+        const float chatPad = portraitLayout ? (10.0f * pScale) : 12.0f;
+        const float chatHdrH = portraitLayout ? (46.0f * pScale) : 38.0f;
+        float backW = 0.0f;
+        if (portraitLayout && mobileChatActive_) {
+            backW = chatHdrH;
+            portraitBackRect_ = {rightPane.x + chatPad, rightPane.y + chatPad, backW, chatHdrH};
+            drawDitherBox(uiShader, screenW, screenH, portraitBackRect_,
+                          glm::vec4(0.16f, 0.32f, 0.62f, 1.0f), glm::vec4(0.28f, 0.20f, 0.64f, 1.0f),
+                          glm::vec4(0.62f, 0.98f, 0.94f, 1.0f), borderPx);
+            drawCenteredButtonLabel(font, uiShader, screenW, screenH, "<-",
+                                    portraitBackRect_.x, portraitBackRect_.y, portraitBackRect_.w, portraitBackRect_.h,
+                                    glm::vec4(1.0f), 1.0f, 5.5f);
         }
-        drawTextClipped(uiShader, font, screenW, screenH, joinedMembers,
-                        memBox.x + 12.0f, memBox.y + 14.0f, hdrScale * 0.9f,
-                        glm::vec4(0.95f, 0.92f, 1.00f, 1.0f), memBox.w - 24.0f);
-    }
 
-    const float barH = portraitLayout ? (48.0f * pScale) : 40.0f;
-    const float barBottomMargin = portraitLayout ? (22.0f * pScale) : 12.0f;
-    const float barY = rightPane.y + rightPane.h - barH - barBottomMargin;
-    const float plusW = portraitLayout ? (48.0f * pScale) : 40.0f;
-    const float sendW = portraitLayout ? (86.0f * pScale) : 72.0f;
-    const float barGap = portraitLayout ? (8.0f * pScale) : 8.0f;
-    chatPlusRect_  = {rightPane.x + chatPad, barY, plusW, barH};
-    chatSendRect_  = {rightPane.x + rightPane.w - chatPad - sendW, barY, sendW, barH};
-    chatInputRect_ = {
-        chatPlusRect_.x + plusW + barGap,
-        barY,
-        std::max(80.0f, chatSendRect_.x - (chatPlusRect_.x + plusW + barGap) - barGap),
-        barH
-    };
+        const float headerX = rightPane.x + chatPad + (backW > 0.0f ? (backW + (8.0f * pScale)) : 0.0f);
+        chatHeaderRect_ = {headerX, rightPane.y + chatPad, std::max(80.0f, (rightPane.x + rightPane.w - chatPad) - headerX), chatHdrH};
+        drawDitherBox(uiShader, screenW, screenH, chatHeaderRect_,
+                      glm::vec4(0.12f, 0.26f, 0.50f, 1.0f), glm::vec4(0.24f, 0.18f, 0.54f, 1.0f),
+                      glm::vec4(0.54f, 0.95f, 0.90f, 1.0f), borderPx);
+        const float hdrScale = portraitLayout ? (1.8f * pScale * 0.65f) : 1.8f;
+        drawTextClipped(uiShader, font, screenW, screenH, th->peerName,
+                        chatHeaderRect_.x + 12.0f, chatHeaderRect_.y + (chatHdrH - font.lineHeight(hdrScale)) * 0.5f,
+                        hdrScale, glm::vec4(0.92f, 0.99f, 1.0f, 1.0f), chatHeaderRect_.w - 24.0f);
 
-    const float msgTop = rightPane.y + chatPad + chatHdrH + (12.0f * (portraitLayout ? pScale : 1.0f));
-    const float msgAreaH = std::max(60.0f, barY - (12.0f * (portraitLayout ? pScale : 1.0f)) - msgTop);
-    const float bubbleScale = portraitLayout ? (1.7f * pScale * 0.65f) : 1.7f;
-    const float bubbleH = portraitLayout ? (42.0f * pScale) : 32.0f;
-    const float bubbleGap = portraitLayout ? (10.0f * pScale) : 8.0f;
+        const float barH = portraitLayout ? (48.0f * pScale) : 40.0f;
+        const float barY = rightPane.y + rightPane.h - barH - (portraitLayout ? (22.0f * pScale) : 12.0f);
+        const float plusW = portraitLayout ? (48.0f * pScale) : 40.0f;
+        const float sendW = portraitLayout ? (86.0f * pScale) : 72.0f;
+        const float barGap = portraitLayout ? (8.0f * pScale) : 8.0f;
+        chatPlusRect_  = {rightPane.x + chatPad, barY, plusW, barH};
+        chatSendRect_  = {rightPane.x + rightPane.w - chatPad - sendW, barY, sendW, barH};
+        chatInputRect_ = {chatPlusRect_.x + plusW + barGap, barY, std::max(80.0f, chatSendRect_.x - (chatPlusRect_.x + plusW + barGap) - barGap), barH};
 
-    int firstMsg = std::max(0, static_cast<int>(th->messages.size()) - 4);
-    float curY = msgTop;
-    for (size_t i = static_cast<size_t>(firstMsg); i < th->messages.size(); ++i) {
-        const auto& m = th->messages[i];
-        std::string content = (m.tag.empty() ? "" : (m.tag + " ")) + m.text;
-        if (m.isPoll) {
-            content += " [A:" + std::to_string(m.votesA) + " B:" + std::to_string(m.votesB) + "]";
-        }
-        float bw = std::clamp(font.measureTextWidth(content, bubbleScale) + (28.0f * pScale), 140.0f, rightPane.w * 0.78f);
-        if (curY + bubbleH > msgTop + msgAreaH) break;
-
-        float bx = m.fromSelf ? (rightPane.x + rightPane.w - chatPad - bw) : (rightPane.x + chatPad);
-        RectF bubble{bx, curY, bw, bubbleH};
-
-        if (m.fromSelf) {
-            drawDitherBox(uiShader, screenW, screenH, bubble,
-                          glm::vec4(0.14f, 0.62f, 0.88f, 1.0f),
-                          glm::vec4(0.34f, 0.84f, 0.98f, 1.0f),
+        const float bubbleScale = portraitLayout ? (1.7f * pScale * 0.65f) : 1.7f;
+        const float bubbleH = portraitLayout ? (42.0f * pScale) : 32.0f;
+        const float bubbleGap = portraitLayout ? (10.0f * pScale) : 8.0f;
+        float curY = rightPane.y + chatPad + chatHdrH + 12.0f;
+        int firstMsg = std::max(0, static_cast<int>(th->messages.size()) - 4);
+        for (size_t i = static_cast<size_t>(firstMsg); i < th->messages.size(); ++i) {
+            const auto& m = th->messages[i];
+            std::string content = (m.tag.empty() ? "" : (m.tag + " ")) + m.text;
+            float bw = std::clamp(font.measureTextWidth(content, bubbleScale) + 28.0f, 140.0f, rightPane.w * 0.78f);
+            float bx = m.fromSelf ? (rightPane.x + rightPane.w - chatPad - bw) : (rightPane.x + chatPad);
+            drawDitherBox(uiShader, screenW, screenH, {bx, curY, bw, bubbleH},
+                          m.fromSelf ? glm::vec4(0.14f, 0.62f, 0.88f, 1.0f) : glm::vec4(0.08f, 0.56f, 0.42f, 1.0f),
+                          m.fromSelf ? glm::vec4(0.34f, 0.84f, 0.98f, 1.0f) : glm::vec4(0.18f, 0.78f, 0.56f, 1.0f),
                           glm::vec4(0.76f, 0.98f, 1.00f, 1.0f), borderPx);
-            drawTextClipped(uiShader, font, screenW, screenH, content,
-                            bubble.x + (10.0f * pScale),
-                            bubble.y + (bubbleH - font.lineHeight(bubbleScale)) * 0.5f,
-                            bubbleScale, glm::vec4(0.05f, 0.12f, 0.24f, 1.0f),
-                            bubble.w - (20.0f * pScale));
-        } else {
-            drawDitherBox(uiShader, screenW, screenH, bubble,
-                          glm::vec4(0.08f, 0.56f, 0.42f, 1.0f),
-                          glm::vec4(0.18f, 0.78f, 0.56f, 1.0f),
-                          glm::vec4(0.62f, 1.00f, 0.82f, 1.0f), borderPx);
-            drawTextClipped(uiShader, font, screenW, screenH, content,
-                            bubble.x + (10.0f * pScale),
-                            bubble.y + (bubbleH - font.lineHeight(bubbleScale)) * 0.5f,
-                            bubbleScale, glm::vec4(0.04f, 0.16f, 0.12f, 1.0f),
-                            bubble.w - (20.0f * pScale));
+            drawTextClipped(uiShader, font, screenW, screenH, content, bx + 10.0f, curY + 8.0f, bubbleScale, glm::vec4(1.0f), bw - 20.0f);
+            curY += bubbleH + bubbleGap;
         }
-        curY += bubbleH + bubbleGap;
+
+        drawDitherBox(uiShader, screenW, screenH, chatPlusRect_, glm::vec4(0.38f, 0.18f, 0.72f, 1.0f), glm::vec4(0.18f, 0.52f, 0.78f, 1.0f), glm::vec4(0.78f, 0.96f, 1.0f, 1.0f), borderPx);
+        drawCenteredButtonLabel(font, uiShader, screenW, screenH, "+", chatPlusRect_.x, chatPlusRect_.y, chatPlusRect_.w, chatPlusRect_.h, glm::vec4(1.0f));
+
+        drawDitherBox(uiShader, screenW, screenH, chatInputRect_, glm::vec4(0.09f, 0.20f, 0.40f, 1.0f), glm::vec4(0.16f, 0.32f, 0.56f, 1.0f), glm::vec4(0.56f, 0.98f, 0.92f, 1.0f), borderPx);
+        drawTextClipped(uiShader, font, screenW, screenH, draftMessage_ + (activeInput_ == InputField::ChatMessage ? "_" : ""), chatInputRect_.x + 10.0f, chatInputRect_.y + 10.0f, bubbleScale, glm::vec4(1.0f), chatInputRect_.w - 20.0f);
+
+        drawDitherBox(uiShader, screenW, screenH, chatSendRect_, glm::vec4(0.10f, 0.56f, 0.64f, 1.0f), glm::vec4(0.20f, 0.76f, 0.76f, 1.0f), glm::vec4(0.68f, 1.0f, 0.94f, 1.0f), borderPx);
+        drawCenteredButtonLabel(font, uiShader, screenW, screenH, isAr ? "ارسل" : "SEND", chatSendRect_.x, chatSendRect_.y, chatSendRect_.w, chatSendRect_.h, glm::vec4(1.0f));
     }
 
-    if (pollModalOpen_) {
-        const float pollH = portraitLayout ? (46.0f * pScale) : 38.0f;
-        pollBoxRect_    = {chatPlusRect_.x, barY - pollH - (8.0f * pScale), chatInputRect_.w, pollH};
-        pollSubmitRect_ = {chatSendRect_.x, barY - pollH - (8.0f * pScale), chatSendRect_.w, pollH};
-        drawDitherBox(uiShader, screenW, screenH, pollBoxRect_,
-                      glm::vec4(0.12f, 0.24f, 0.48f, 1.0f), glm::vec4(0.22f, 0.36f, 0.64f, 1.0f),
-                      glm::vec4(0.56f, 0.98f, 0.92f, 1.0f), borderPx);
-        drawTextClipped(uiShader, font, screenW, screenH,
-                        draftPollQ_ + (activeInput_ == InputField::PollQuestion ? "_" : ""),
-                        pollBoxRect_.x + 8.0f, pollBoxRect_.y + (pollH - font.lineHeight(bubbleScale)) * 0.5f,
-                        bubbleScale, glm::vec4(1.0f), pollBoxRect_.w - 16.0f);
-        drawDitherBox(uiShader, screenW, screenH, pollSubmitRect_,
-                      glm::vec4(0.12f, 0.58f, 0.64f, 1.0f), glm::vec4(0.22f, 0.76f, 0.76f, 1.0f),
-                      glm::vec4(0.68f, 1.00f, 0.94f, 1.0f), borderPx);
-        drawCenteredButtonLabel(font, uiShader, screenW, screenH, "POLL",
-                                pollSubmitRect_.x, pollSubmitRect_.y,
-                                pollSubmitRect_.w, pollSubmitRect_.h,
-                                glm::vec4(1.0f), 1.0f, portraitLayout ? 5.0f : 4.0f);
+    if (logoutConfirmOpen_) {
+        drawDitherQuad(uiShader, screenW, screenH, 0.0f, 0.0f, fw, fh,
+                       glm::vec4(0.02f, 0.04f, 0.12f, 0.72f),
+                       glm::vec4(0.02f, 0.04f, 0.12f, 0.72f));
+
+        const float boxW = portraitLayout ? (fw * 0.88f) : std::min(520.0f, fw - 80.0f);
+        const float boxH = portraitLayout ? (185.0f * pScale * 0.65f) : 180.0f;
+        logoutConfirmBoxRect_ = {(fw - boxW) * 0.5f, (fh - boxH) * 0.5f, boxW, boxH};
+
+        drawDitherBox(uiShader, screenW, screenH, logoutConfirmBoxRect_,
+                      glm::vec4(0.09f, 0.16f, 0.36f, 1.0f), glm::vec4(0.18f, 0.15f, 0.46f, 1.0f),
+                      glm::vec4(0.62f, 0.98f, 0.94f, 1.0f), borderPx);
+
+        const std::string qTxt = isAr ? "هل تريد تسجيل الخروج؟" : "ARE YOU SURE YOU WANT TO LOGOUT?";
+        const float qScale = portraitLayout ? (1.7f * pScale * 0.62f) : 1.75f;
+        drawTextClipped(uiShader, font, screenW, screenH, qTxt,
+                        logoutConfirmBoxRect_.x + 12.0f, logoutConfirmBoxRect_.y + 24.0f, qScale,
+                        glm::vec4(0.95f, 0.99f, 1.0f, 1.0f), boxW - 24.0f);
+
+        const float btnH = portraitLayout ? (46.0f * pScale) : 44.0f;
+        const float gap = portraitLayout ? (14.0f * pScale) : 16.0f;
+        const float btnW = (boxW - gap * 3.0f) * 0.5f;
+        const float btnY = logoutConfirmBoxRect_.y + boxH - btnH - 22.0f;
+
+        logoutYesRect_ = {logoutConfirmBoxRect_.x + gap, btnY, btnW, btnH};
+        logoutNoRect_  = {logoutYesRect_.x + btnW + gap, btnY, btnW, btnH};
+
+        drawDitherBox(uiShader, screenW, screenH, logoutYesRect_, glm::vec4(0.58f, 0.14f, 0.34f, 1.0f), glm::vec4(0.78f, 0.22f, 0.42f, 1.0f), glm::vec4(1.0f, 0.68f, 0.86f, 1.0f), borderPx);
+        drawCenteredButtonLabel(font, uiShader, screenW, screenH, isAr ? "نعم" : "YES", logoutYesRect_.x, logoutYesRect_.y, logoutYesRect_.w, logoutYesRect_.h, glm::vec4(1.0f), 1.0f, portraitLayout ? 5.5f : 4.0f);
+
+        drawDitherBox(uiShader, screenW, screenH, logoutNoRect_, glm::vec4(0.12f, 0.52f, 0.62f, 1.0f), glm::vec4(0.20f, 0.72f, 0.78f, 1.0f), glm::vec4(0.62f, 0.98f, 0.94f, 1.0f), borderPx);
+        drawCenteredButtonLabel(font, uiShader, screenW, screenH, isAr ? "لا" : "NO", logoutNoRect_.x, logoutNoRect_.y, logoutNoRect_.w, logoutNoRect_.h, glm::vec4(1.0f), 1.0f, portraitLayout ? 5.5f : 4.0f);
     }
-
-    if (plusMenuOpen_) {
-        const char* optsEn[4] = {"FILE", "IMAGE", "CAMERA", "CREATE POLL"};
-        const char* optsAr[4] = {"اختيار ملف", "اختيار صورة", "التصوير بالكاميرا", "انشاء تصويت"};
-        const float menuW = portraitLayout ? std::min(rightPane.w - chatPad * 2.0f, 240.0f * pScale) : 190.0f;
-        const float itemH = portraitLayout ? (44.0f * pScale) : 30.0f;
-        const float menuH = itemH * 4.0f + (12.0f * (portraitLayout ? pScale : 1.0f));
-        RectF menuBg{chatPlusRect_.x, barY - menuH - (8.0f * pScale), menuW, menuH};
-        drawDitherBox(uiShader, screenW, screenH, menuBg,
-                      glm::vec4(0.10f, 0.16f, 0.38f, 1.0f),
-                      glm::vec4(0.24f, 0.14f, 0.52f, 1.0f),
-                      glm::vec4(0.64f, 0.96f, 0.92f, 1.0f), borderPx);
-        for (int op = 0; op < 4; ++op) {
-            plusOptionRects_[op] = {
-                menuBg.x + (6.0f * (portraitLayout ? pScale : 1.0f)),
-                menuBg.y + (6.0f * (portraitLayout ? pScale : 1.0f)) + static_cast<float>(op) * itemH,
-                menuW - (12.0f * (portraitLayout ? pScale : 1.0f)),
-                itemH - (4.0f * (portraitLayout ? pScale : 1.0f))
-            };
-            drawDitherBox(uiShader, screenW, screenH, plusOptionRects_[op],
-                          glm::vec4(0.14f, 0.26f, 0.52f, 1.0f), glm::vec4(0.32f, 0.18f, 0.62f, 1.0f),
-                          glm::vec4(0.76f, 0.84f, 1.00f, 1.0f), borderPx);
-            drawCenteredButtonLabel(font, uiShader, screenW, screenH, isAr ? optsAr[op] : optsEn[op],
-                                    plusOptionRects_[op].x, plusOptionRects_[op].y,
-                                    plusOptionRects_[op].w, plusOptionRects_[op].h,
-                                    glm::vec4(1.0f), 1.0f, portraitLayout ? 5.0f : 4.0f);
-        }
-    }
-
-    drawDitherBox(uiShader, screenW, screenH, chatPlusRect_,
-                  glm::vec4(0.38f, 0.18f, 0.72f, 1.0f), glm::vec4(0.18f, 0.52f, 0.78f, 1.0f),
-                  glm::vec4(0.78f, 0.96f, 1.00f, 1.0f), borderPx);
-    drawCenteredButtonLabel(font, uiShader, screenW, screenH, "+",
-                            chatPlusRect_.x, chatPlusRect_.y, chatPlusRect_.w, chatPlusRect_.h,
-                            glm::vec4(1.0f), 1.0f, portraitLayout ? 6.0f : 4.0f);
-
-    drawDitherBox(uiShader, screenW, screenH, chatInputRect_,
-                  glm::vec4(0.09f, 0.20f, 0.40f, 1.0f), glm::vec4(0.16f, 0.32f, 0.56f, 1.0f),
-                  activeInput_ == InputField::ChatMessage ? glm::vec4(0.56f, 0.98f, 0.92f, 1.0f) : glm::vec4(0.48f, 0.68f, 0.94f, 1.0f), borderPx);
-    drawTextClipped(uiShader, font, screenW, screenH,
-                    draftMessage_ + (activeInput_ == InputField::ChatMessage ? "_" : ""),
-                    chatInputRect_.x + (10.0f * (portraitLayout ? pScale : 1.0f)),
-                    chatInputRect_.y + (barH - font.lineHeight(bubbleScale)) * 0.5f,
-                    bubbleScale, glm::vec4(1.0f),
-                    chatInputRect_.w - (20.0f * (portraitLayout ? pScale : 1.0f)));
-
-    drawDitherBox(uiShader, screenW, screenH, chatSendRect_,
-                  glm::vec4(0.10f, 0.56f, 0.64f, 1.0f), glm::vec4(0.20f, 0.76f, 0.76f, 1.0f),
-                  glm::vec4(0.68f, 1.00f, 0.94f, 1.0f), borderPx);
-    const std::string snd = isAr ? "ارسل" : "SEND";
-    drawCenteredButtonLabel(font, uiShader, screenW, screenH, snd,
-                            chatSendRect_.x, chatSendRect_.y,
-                            chatSendRect_.w, chatSendRect_.h,
-                            glm::vec4(1.0f), 1.0f, portraitLayout ? 5.5f : 4.0f);
 }

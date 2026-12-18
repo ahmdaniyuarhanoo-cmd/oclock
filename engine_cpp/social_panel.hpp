@@ -10,6 +10,7 @@
 #include "network_social.hpp"
 #include "pixel_font.hpp"
 #include "shader.hpp"
+#include <cstdint>
 #include <glm/glm.hpp>
 #include <string>
 #include <unordered_map>
@@ -116,6 +117,10 @@ private:
     std::vector<engine::net::UserProfile> remoteUserHits_;
     std::vector<engine::net::PublicGroup> remoteGroupHits_;
 
+    std::string activeCloudThreadId_;
+    float cloudPollAccumSec_ = 0.0f;
+    std::unordered_map<std::string, std::vector<std::string>> seenCloudMessageIds_;
+
     AuthMode authMode_ = AuthMode::Login;
     std::string authUserInput_;
     std::string authPassInput_;
@@ -156,6 +161,11 @@ private:
     bool membersModalOpen_ = false;
     int mediaSeq_ = 1;
 
+    bool logoutConfirmOpen_ = false;
+    mutable RectF logoutConfirmBoxRect_{};
+    mutable RectF logoutYesRect_{};
+    mutable RectF logoutNoRect_{};
+
     bool mobileChatActive_ = false;
     mutable RectF portraitBackRect_{};
     mutable RectF authTabLoginRect_{};
@@ -194,6 +204,9 @@ private:
 
     static bool contains(const RectF& r, float px, float py);
     static std::string resolveSavePath();
+    static std::string makeThreadId(const std::string& selfUser, const DirectThread& th, bool isGroup);
+    void syncActiveCloudThread(float dt, bool forcePoll = false);
+
     void loadAccountState();
     void saveAccountState() const;
     void logoutAccount();

@@ -69,12 +69,21 @@ struct PublicGroup {
     std::size_t memberCount = 0;
 };
 
+struct CloudChatMessage {
+    std::string id;
+    std::string sender;
+    std::string text;
+    std::string tag;
+    int64_t timestamp = 0;
+};
+
 enum class SocialEventType {
     P2PChatMessage,
     RegisterResult,
     CreateGroupResult,
     SearchUsersResult,
     SearchGroupsResult,
+    CloudMessagesResult,
     NetworkError
 };
 
@@ -87,6 +96,8 @@ struct SocialEvent {
     bool success = false;
     std::vector<UserProfile> users;
     std::vector<PublicGroup> groups;
+    std::string cloudThreadId;
+    std::vector<CloudChatMessage> cloudMessages;
 };
 
 struct NetworkSocialConfig {
@@ -124,6 +135,15 @@ public:
     void searchUsersAsync(const std::string& query);
     void searchPublicGroupsAsync(const std::string& query);
 
+    // رسائل السحابة عبر /messages/<threadId>.json
+    void sendCloudMessageAsync(const std::string& threadId,
+                               const std::string& sender,
+                               const std::string& text,
+                               const std::string& tag,
+                               int64_t timestamp);
+
+    void fetchCloudMessagesAsync(const std::string& threadId);
+
     // 2. الدردشة المباشرة P2P عبر UDP غير المحجوب
     bool sendP2PMessage(const PeerEndpoint& target,
                         const std::string& senderUsername,
@@ -149,9 +169,11 @@ private:
 
     static std::string jsonEscape(const std::string& s);
     static std::string urlEncode(const std::string& s);
+    static std::string sanitizePathSegment(const std::string& s);
     static std::string toUpperCopy(const std::string& s);
     static std::vector<UserProfile> parseUsersJson(const std::string& json);
     static std::vector<PublicGroup> parseGroupsJson(const std::string& json);
+    static std::vector<CloudChatMessage> parseCloudMessagesJson(const std::string& json);
 
 private:
     NetworkSocialConfig config_;

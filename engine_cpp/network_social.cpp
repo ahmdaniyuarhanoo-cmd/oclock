@@ -121,6 +121,27 @@ bool extractJsonSizeT(const std::string& obj, const std::string& key, std::size_
     return true;
 }
 
+bool extractJsonInt64(const std::string& obj, const std::string& key, int64_t& outVal) {
+    const std::string pattern = "\"" + key + "\"";
+    auto pos = obj.find(pattern);
+    if (pos == std::string::npos) return false;
+    pos = obj.find(':', pos + pattern.size());
+    if (pos == std::string::npos) return false;
+    ++pos;
+    while (pos < obj.size() && std::isspace(static_cast<unsigned char>(obj[pos]))) ++pos;
+
+    std::string numStr;
+    if (pos < obj.size() && obj[pos] == '-') {
+        numStr.push_back(obj[pos++]);
+    }
+    while (pos < obj.size() && std::isdigit(static_cast<unsigned char>(obj[pos]))) {
+        numStr.push_back(obj[pos++]);
+    }
+    if (numStr.empty() || numStr == "-") return false;
+    outVal = static_cast<int64_t>(std::stoll(numStr));
+    return true;
+}
+
 bool extractJsonBool(const std::string& obj, const std::string& key, bool& outVal) {
     const std::string pattern = "\"" + key + "\"";
     auto pos = obj.find(pattern);
@@ -238,14 +259,14 @@ bool NetworkSocialManager::start(const NetworkSocialConfig& config) {
 
     if (!initSocketLayer()) {
         pushEvent(SocialEvent{SocialEventType::NetworkError, "", "", 0,
-                            "Failed to initialize socket layer", false, {}, {}});
+                            "Failed to initialize socket layer", false, {}, {}, "", {}});
         return false;
     }
 
     if (!openNonBlockingUdpSocket(config_.bindIp, config_.localUdpPort)) {
         shutdownSocketLayer();
         pushEvent(SocialEvent{SocialEventType::NetworkError, "", "", 0,
-                            "Failed to open non-blocking UDP socket", false, {}, {}});
+                            "Failed to open non-blocking UDP socket", false, {}, {}, "", {}});
         return false;
     }
 
@@ -438,7 +459,7 @@ void NetworkSocialManager::udpReceiveLoop() {
             } else if (running_.load()) {
                 pushEvent(SocialEvent{SocialEventType::NetworkError, "", "", 0,
                                     "UDP recvfrom error code: " + std::to_string(err),
-                                    false, {}, {}});
+                                    false, {}, {}, "", {}});
                 std::this_thread::sleep_for(std::chrono::milliseconds(25));
             }
         }
@@ -492,8 +513,7 @@ void NetworkSocialManager::registerUserAsync(const std::string& username,
         bool ok = false;
 
         if (config_.useFirebaseRest) {
-            // Firebase Realtime Database REST: PUT /users/<username>.json
-            const std::string path = "/users/" + urlEncode(username) + ".json";
+            const std::string path = "/users/" + sanitizePathSegment(username) + ".json";
             ok = performHttpRequest("PUT", path, body.str(), resp, err);
         } else {
             ok = performHttpRequest("POST", "/users/register", body.str(), resp, err);
@@ -548,7 +568,6 @@ void NetworkSocialManager::searchUsersAsync(const std::string& query) {
         bool ok = false;
 
         if (config_.useFirebaseRest) {
-            // Firebase REST: GET /users.json ثم التصفية محلياً حسب الاستعلام
             ok = performHttpRequest("GET", "/users.json", "", resp, err);
         } else {
             ok = performHttpRequest("GET", "/users/search?q=" + urlEncode(query), "", resp, err);
@@ -583,7 +602,6 @@ void NetworkSocialManager::searchPublicGroupsAsync(const std::string& query) {
         bool ok = false;
 
         if (config_.useFirebaseRest) {
-            // Firebase REST: GET /public_groups.json ثم التصفية محلياً
             ok = performHttpRequest("GET", "/public_groups.json", "", resp, err);
         } else {
             ok = performHttpRequest("GET", "/groups/public?q=" + urlEncode(query), "", resp, err);
@@ -600,6 +618,66 @@ void NetworkSocialManager::searchPublicGroupsAsync(const std::string& query) {
                     ev.groups.push_back(std::move(g));
                 }
             }
+            ev.payload = resp;
+        } else {
+            ev.payload = err;
+        }
+        pushEvent(std::move(ev));
+    });
+}
+
+void NetworkSocialManager::sendCloudMessageAsync(const std::string& threadId,
+                                               const std::string& sender,
+                                               const std::string& text,
+                                               const std::string& tag,
+                                               int64_t timestamp) {
+    if (!running_.load() || config_.registryBaseUrl.empty() || threadId.empty()) return;
+
+    const std::string safeThreadId = sanitizePathSegment(threadId);
+    std::lock_guard<std::mutex> lock(bgThreadsMutex_);
+    workerThreads_.emplace_back([this, safeThreadId, sender, text, tag, timestamp]() {
+        std::ostringstream body;
+        body << "{"
+             << "\"sender\":\"" << jsonEscape(sender) << "\","
+             << "\"text\":\"" << jsonEscape(text) << "\","
+             << "\"tag\":\"" << jsonEscape(tag) << "\","
+             << "\"timestamp\":" << timestamp
+             << "}";
+
+        std::string resp;
+        std::string err;
+        const std::string path = config_.useFirebaseRest
+            ? ("/messages/" + safeThreadId + ".json")
+            : ("/messages/" + safeThreadId);
+        bool ok = performHttpRequest("POST", path, body.str(), resp, err);
+
+        if (!ok) {
+            pushEvent(SocialEvent{SocialEventType::NetworkError, sender, "", 0,
+                                "Cloud POST failed (" + safeThreadId + "): " + err,
+                                false, {}, {}, safeThreadId, {}});
+        }
+    });
+}
+
+void NetworkSocialManager::fetchCloudMessagesAsync(const std::string& threadId) {
+    if (!running_.load() || config_.registryBaseUrl.empty() || threadId.empty()) return;
+
+    const std::string safeThreadId = sanitizePathSegment(threadId);
+    std::lock_guard<std::mutex> lock(bgThreadsMutex_);
+    workerThreads_.emplace_back([this, safeThreadId]() {
+        std::string resp;
+        std::string err;
+        const std::string path = config_.useFirebaseRest
+            ? ("/messages/" + safeThreadId + ".json")
+            : ("/messages/" + safeThreadId);
+        bool ok = performHttpRequest("GET", path, "", resp, err);
+
+        SocialEvent ev;
+        ev.type = SocialEventType::CloudMessagesResult;
+        ev.cloudThreadId = safeThreadId;
+        ev.success = ok;
+        if (ok) {
+            ev.cloudMessages = parseCloudMessagesJson(resp);
             ev.payload = resp;
         } else {
             ev.payload = err;
@@ -980,6 +1058,19 @@ std::string NetworkSocialManager::urlEncode(const std::string& s) {
     return oss.str();
 }
 
+std::string NetworkSocialManager::sanitizePathSegment(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        if (std::isalnum(c) || c == '_' || c == '-') {
+            out.push_back(static_cast<char>(c));
+        } else if (c == ' ') {
+            out.push_back('_');
+        }
+    }
+    return out.empty() ? "default" : out;
+}
+
 std::vector<UserProfile> NetworkSocialManager::parseUsersJson(const std::string& json) {
     std::vector<UserProfile> users;
     for (const auto& entry : splitJsonEntries(json)) {
@@ -1017,6 +1108,28 @@ std::vector<PublicGroup> NetworkSocialManager::parseGroupsJson(const std::string
         }
     }
     return groups;
+}
+
+std::vector<CloudChatMessage> NetworkSocialManager::parseCloudMessagesJson(const std::string& json) {
+    std::vector<CloudChatMessage> msgs;
+    for (const auto& entry : splitJsonEntries(json)) {
+        const std::string& key = entry.first;
+        const std::string& obj = entry.second;
+        CloudChatMessage m;
+        m.id = key;
+        extractJsonString(obj, "sender", m.sender);
+        extractJsonString(obj, "text", m.text);
+        extractJsonString(obj, "tag", m.tag);
+        extractJsonInt64(obj, "timestamp", m.timestamp);
+        if (!m.text.empty() || !m.sender.empty()) {
+            msgs.push_back(std::move(m));
+        }
+    }
+    std::sort(msgs.begin(), msgs.end(), [](const CloudChatMessage& a, const CloudChatMessage& b) {
+        if (a.timestamp != b.timestamp) return a.timestamp < b.timestamp;
+        return a.id < b.id;
+    });
+    return msgs;
 }
 
 } // namespace engine::net

@@ -1630,25 +1630,62 @@ void SocialPanel::render(
                 listStartY += createH + (portraitLayout ? (10.0f * pScale) : 10.0f);
             }
 
-            const float cardH = portraitLayout ? (54.0f * pScale) : 36.0f;
+                  const float cardH = portraitLayout ? (54.0f * pScale) : 36.0f;
             const float cardStep = portraitLayout ? (cardH + 10.0f * pScale) : 42.0f;
             const float cardScale = portraitLayout ? (1.7f * pScale * 0.65f) : 1.7f;
-            const int count = (topTab_ == TopTab::Friends) ? static_cast<int>(friendsList_.size()) : static_cast<int>(groupsList_.size());
-            const int drawN = std::min<int>(6, count);
-            for (int i = 0; i < drawN; ++i) {
-                leftItemRects_[i] = {leftPane.x + listPad, listStartY + static_cast<float>(i) * cardStep, leftPane.w - listPad * 2.0f, cardH};
-                bool active = (topTab_ == TopTab::Friends) ? (i == selectedFriendIdx_) : (i == selectedGroupIdx_);
-                drawDitherBox(uiShader, screenW, screenH, leftItemRects_[i],
-                              active ? glm::vec4(0.14f, 0.52f, 0.68f, 1.0f) : glm::vec4(0.09f, 0.18f, 0.38f, 1.0f),
-                              active ? glm::vec4(0.24f, 0.72f, 0.84f, 1.0f) : glm::vec4(0.16f, 0.26f, 0.50f, 1.0f),
-                              active ? glm::vec4(0.64f, 0.98f, 0.94f, 1.0f) : glm::vec4(0.46f, 0.64f, 0.92f, 1.0f), borderPx);
-                const std::string& label = (topTab_ == TopTab::Friends)
-                    ? friendsList_[i].peerName
-                    : (groupsList_[i].peerName + " (" + std::to_string(groupsList_[i].members.size()) + ")");
-                drawTextClipped(uiShader, font, screenW, screenH, label,
-                                leftItemRects_[i].x + (12.0f * pScale),
-                                leftItemRects_[i].y + (cardH - font.lineHeight(cardScale)) * 0.5f,
-                                cardScale, glm::vec4(1.0f), leftItemRects_[i].w - (24.0f * pScale));
+
+            if (searchOpen_ && !searchQuery_.empty()) {
+                auto hits = computeSearchHits();
+                if (hits.empty()) {
+                    const std::string emptyLbl = isAr ? "فارغ" : "EMPTY";
+                    const float ew = font.measureTextWidth(emptyLbl, 2.2f);
+                    const float eh = font.lineHeight(2.2f);
+                    font.drawText(uiShader, screenW, screenH, emptyLbl,
+                                  leftPane.x + (leftPane.w - ew) * 0.5f,
+                                  listStartY + ((leftPane.y + leftPane.h - listStartY) - eh) * 0.5f,
+                                  2.2f, glm::vec4(0.68f, 0.84f, 1.00f, 1.0f));
+                } else {
+                    const int drawH = std::min<int>(6, static_cast<int>(hits.size()));
+                    for (int i = 0; i < drawH; ++i) {
+                        searchResultRects_[i] = {leftPane.x + listPad, listStartY + static_cast<float>(i) * cardStep, leftPane.w - listPad * 2.0f, cardH};
+                        drawDitherBox(uiShader, screenW, screenH, searchResultRects_[i],
+                                      glm::vec4(0.14f, 0.24f, 0.54f, 1.0f), glm::vec4(0.28f, 0.18f, 0.62f, 1.0f),
+                                      glm::vec4(0.64f, 0.98f, 0.94f, 1.0f), borderPx);
+                        std::string label = hits[i].label + (hits[i].isGroup ? " [GROUP]" : " [USER]");
+                        drawTextClipped(uiShader, font, screenW, screenH, label,
+                                        searchResultRects_[i].x + (12.0f * pScale),
+                                        searchResultRects_[i].y + (cardH - font.lineHeight(cardScale)) * 0.5f,
+                                        cardScale, glm::vec4(1.0f), searchResultRects_[i].w - (24.0f * pScale));
+                    }
+                }
+            } else {
+                const int count = (topTab_ == TopTab::Friends) ? static_cast<int>(friendsList_.size()) : static_cast<int>(groupsList_.size());
+                if (count == 0) {
+                    const std::string emptyLbl = isAr ? "فارغ" : "EMPTY";
+                    const float ew = font.measureTextWidth(emptyLbl, 2.2f);
+                    const float eh = font.lineHeight(2.2f);
+                    font.drawText(uiShader, screenW, screenH, emptyLbl,
+                                  leftPane.x + (leftPane.w - ew) * 0.5f,
+                                  listStartY + ((leftPane.y + leftPane.h - listStartY) - eh) * 0.5f,
+                                  2.2f, glm::vec4(0.68f, 0.84f, 1.00f, 1.0f));
+                } else {
+                    const int drawN = std::min<int>(6, count);
+                    for (int i = 0; i < drawN; ++i) {
+                        leftItemRects_[i] = {leftPane.x + listPad, listStartY + static_cast<float>(i) * cardStep, leftPane.w - listPad * 2.0f, cardH};
+                        bool active = (topTab_ == TopTab::Friends) ? (i == selectedFriendIdx_) : (i == selectedGroupIdx_);
+                        drawDitherBox(uiShader, screenW, screenH, leftItemRects_[i],
+                                      active ? glm::vec4(0.14f, 0.52f, 0.68f, 1.0f) : glm::vec4(0.09f, 0.18f, 0.38f, 1.0f),
+                                      active ? glm::vec4(0.24f, 0.72f, 0.84f, 1.0f) : glm::vec4(0.16f, 0.26f, 0.50f, 1.0f),
+                                      active ? glm::vec4(0.64f, 0.98f, 0.94f, 1.0f) : glm::vec4(0.46f, 0.64f, 0.92f, 1.0f), borderPx);
+                        const std::string& label = (topTab_ == TopTab::Friends)
+                            ? friendsList_[i].peerName
+                            : (groupsList_[i].peerName + " (" + std::to_string(groupsList_[i].members.size()) + ")");
+                        drawTextClipped(uiShader, font, screenW, screenH, label,
+                                        leftItemRects_[i].x + (12.0f * pScale),
+                                        leftItemRects_[i].y + (cardH - font.lineHeight(cardScale)) * 0.5f,
+                                        cardScale, glm::vec4(1.0f), leftItemRects_[i].w - (24.0f * pScale));
+                    }
+                }
             }
         }
 
